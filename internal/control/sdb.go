@@ -8,6 +8,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -22,6 +23,7 @@ const (
 	defaultSDBGroup   = "singularity-session"
 	defaultMinimumUID = 1000
 	defaultSixUnit    = "six-bridge.service"
+	defaultSixBridge  = "/usr/libexec/six-bridge-ota"
 	defaultSixMarker  = "/var/lib/six-bridge/enabled"
 	defaultSixState   = "/boot/efi/EFI/atom/boot-state"
 	defaultSixFetch   = "/boot/rootfs/six-active.erofs.tmp"
@@ -36,6 +38,7 @@ type SDBConfig struct {
 	GroupID          int
 	MinimumUID       uint32
 	SixUnit          string
+	SixBridge        string
 	SixMarker        string
 	SixBootState     string
 	SixDownload      string
@@ -58,6 +61,7 @@ func DefaultSDBConfig() (SDBConfig, error) {
 		GroupID:          gid,
 		MinimumUID:       defaultMinimumUID,
 		SixUnit:          defaultSixUnit,
+		SixBridge:        defaultSixBridge,
 		SixMarker:        defaultSixMarker,
 		SixBootState:     defaultSixState,
 		SixDownload:      defaultSixFetch,
@@ -97,6 +101,7 @@ type SDBServer struct {
 	m        *core.Manager
 	cfg      SDBConfig
 	shutdown func(syscall.Signal) Reply
+	sixMu    sync.Mutex
 }
 
 func (s *SDBServer) Serve() {
