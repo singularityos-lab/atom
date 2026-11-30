@@ -9,4 +9,3 @@ dependency linux ^0.1.8 registry foundation
 dependency dbus ^0.1.0 registry foundation
 native_source native/gzip.c target linux
 foreign c atom-native 1.0.0 path native abi c/v1
-native_link z target linux

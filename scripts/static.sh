@@ -22,5 +22,5 @@ for source in native/*.c; do
     natives="$natives $source"
 done
 ${CC:-cc} -O2 -flto -static -D_GNU_SOURCE -I"$sdk/runtime/include" -I"$sdk/runtime/src" \
-    "$work/program.c" $runtime $natives -o "$output" -lz -lpthread -lm -ldl
+    "$work/program.c" $runtime $natives -o "$output" -lpthread -lm -ldl
 ${STRIP:-strip} "$output"

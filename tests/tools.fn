@@ -173,6 +173,30 @@ test "core dumps are kept, limited, skipped and recorded as the reference does" 
     out += coreRun(config, "later", large, "core-small.bin", "4242 11 1700000700 1000")
     out += coreRun(config, "bad", large, "", "x 11 y 1000")
     out += coreRun(config, "few", large, "", "1 2 3")
+    const sample = fs.Canonicalize("testdata/pid1/go.txt") else {
+        panic("no text to compress")
+    }
+    const mixed = linux.OpenToRead(sample) else {
+        panic("cannot open the text")
+    }
+    const apart = CoreConfig {
+        Directory = scratch + "/mixed"
+        Proc = scratch + "/proc"
+        Kmsg = scratch + "/absent"
+        MaxCore = 1073741824
+        MinFree = 0
+    }
+    var words = bootkit.NoNames()
+    appendFields(&words, "4300 3 1600000000 0")
+    const stored = SaveCore(apart, words, mixed)
+    linux.CloseDescriptor(mixed)
+    match stored {
+        Ok: {}
+        Err(reason): panic(reason)
+    }
+    const packed = apart.Directory + "/20200913T122640Z-unknown-4300.core.gz"
+    expect(shell("gzip -dc '" + packed + "' | cmp - '" + sample + "' && echo same") == "same\n")
+    expect(shell("gzip -t '" + packed + "' && echo sound") == "sound\n")
     const names = bootkit.ChildNames(config.Directory).Sorted()
     var index = 0
     while index < names.Len() {
