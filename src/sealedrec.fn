@@ -1,0 +1,240 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.bytes
+import std.format
+import std.fs
+import std.parse
+import std.text
+
+// Sends the events of the init to the sealed log. What cannot be sent yet
+// waits, the oldest making room when too many wait.
+struct SealedRecorder {
+    // Names the file where the system lists its log components.
+    Dictionary String
+    // Names the socket of the collector.
+    Socket String
+    component u64
+    family String
+    pending bootkit.Names
+
+    // Looks the init up among the components the system declares.
+    fn resolve(&self) bool {
+        if self.component != 0 return true
+        const content = fs.ReadTextSync(self.Dictionary, 65536) else {
+            return false
+        }
+        const lines = textLines(content)
+        var index = 0
+        while index < lines.Len() {
+            var fields = bootkit.NoNames()
+            appendFields(&fields, lines.At(index))
+            index += 1
+            if fields.Len() == 0 || text.StartsWith(fields.At(0), "#") continue
+            if fields.Len() < 3 || fields.Len() > 4 return false
+            if fields.Len() == 4 && fields.At(3) != "user" return false
+            const number = parse.U64(fields.At(0)) else {
+                return false
+            }
+            if number == 0 || number > 255 || !knownFamily(fields.At(2)) return false
+            if fields.At(1) == "sinit" {
+                self.component = number
+                self.family = text.Copy(fields.At(2))
+                return true
+            }
+        }
+        false
+    }
+
+    fn send(self, code u64, arguments bootkit.Names) bool {
+        const opened = bytes.NewBuilder(64) else {
+            return false
+        }
+        var builder = opened
+        const count = u64.From(arguments.Len()) else {
+            return false
+        }
+        // A builder with room for the record takes every byte of it.
+        discard builder.WriteByte(self.component)
+        // As above.
+        discard builder.WriteByte(code)
+        // As above.
+        discard builder.WriteByte(count)
+        // As above.
+        discard builder.WriteByte(0)
+        var index = 0
+        while index < arguments.Len() {
+            const value = parse.U64(arguments.At(index)) else {
+                return false
+            }
+            writeVarint(&builder, value)
+            index += 1
+        }
+        const record = builder.Finish() else {
+            return false
+        }
+        const socket = linux.LocalDatagramTo(self.Socket) else {
+            return false
+        }
+        const sent = socket.Send(record)
+        match sent {
+            Ok: true
+            Err(error): false
+        }
+    }
+
+    // Sends what waits, in order, and stops at the first event that cannot
+    // be sent.
+    fn Flush(&self) void {
+        if !self.resolve() return
+        while self.pending.Len() > 0 {
+            var fields = bootkit.NoNames()
+            appendFields(&fields, self.pending.At(0))
+            const code = eventCode(fields.At(0), self.family)
+            if code == 0 return
+            if !self.send(code, fields.WithoutAt(0)) return
+            self.pending = self.pending.WithoutAt(0)
+        }
+    }
+
+    // Records an event with up to three numbers, written between spaces.
+    fn Log(&self, name String, numbers String) void {
+        if self.pending.Len() == 64 {
+            self.pending = self.pending.WithoutAt(0)
+        }
+        var fields = bootkit.NoNames()
+        appendFields(&fields, numbers)
+        var entry = text.Copy(name)
+        var index = 0
+        while index < fields.Len() && index < 3 {
+            entry = entry + " " + fields.At(index)
+            index += 1
+        }
+        self.pending.Append($entry)
+        self.Flush()
+    }
+
+    // Records that a unit failed, with how its program ended.
+    fn UnitFailed(&self, unit String, exit ExitInfo) void {
+        var code = i64.From(exit.Code)
+        if code < 0 {
+            code += 4294967296
+        }
+        var signal i64 = 0
+        if exit.Signaled {
+            signal = i64.From(exit.Signal)
+        }
+        if exit.Watchdog {
+            signal = 65542
+        }
+        const numbers = format.U64(unitHash(unit)) + " " + format.I64(code) + " " +
+            format.I64(signal)
+        self.Log("unit-fail", numbers)
+    }
+
+    // Records that a unit was started again, with how many times so far.
+    fn UnitRestarted(&self, unit String, count i64) void {
+        self.Log("unit-restart", format.U64(unitHash(unit)) + " " + format.I64(count))
+    }
+}
+
+// Creates a recorder that talks to the collector of the system.
+fn NewSealedRecorder() SealedRecorder {
+    SealedRecorder {
+        Dictionary = "/usr/share/sealedlog/components"
+        Socket = "/run/sealedlog/socket"
+        component = 0
+        family = ""
+        pending = bootkit.NoNames()
+    }
+}
+
+fn knownFamily(name String) bool {
+    oneOf(name, "- loader kernel init ota session boot")
+}
+
+// Returns the number of an event as a component of a family writes it, or
+// zero when the family has no such event.
+fn eventCode(name String, family String) u64 {
+    const shared = "start ready stop fail crash restart timeout denied warn"
+    var words = bootkit.NoNames()
+    appendFields(&words, shared)
+    const common = words.Find(name)
+    if common >= 0 {
+        const code = u64.From(common) else {
+            return 0
+        }
+        return code + 1
+    }
+    if family != "init" return 0
+    var special = bootkit.NoNames()
+    appendFields(&special, "target unit-fail unit-restart shutdown")
+    const local = special.Find(name)
+    if local < 0 return 0
+    const code = u64.From(local) else {
+        return 0
+    }
+    code + 32
+}
+
+fn writeVarint(&builder bytes.Builder, value u64) void {
+    var rest = value
+    while rest >= 128 {
+        // A builder with room for the record takes every byte of it.
+        discard builder.WriteByte((rest & 127) | 128)
+        rest = rest >> 7
+    }
+    // As above.
+    discard builder.WriteByte(rest)
+}
+
+// Returns the short number that stands for a unit name in the sealed log.
+fn unitHash(unit String) u64 {
+    var hash u64 = 2166136261
+    const size = text.ByteLen(unit)
+    var index u64 = 0
+    while index < size {
+        hash = hash ^ bootkit.ByteAt(unit, index)
+        hash = (hash * 16777619) & 4294967295
+        index += 1
+    }
+    hash
+}
+
+// Reads back how a program ended from the words of a `failed` event.
+fn exitOfText(detail String) ExitInfo {
+    var exit = noExit()
+    var fields = bootkit.NoNames()
+    appendFields(&fields, detail)
+    var index = 0
+    while index < fields.Len() {
+        const field = fields.At(index)
+        index += 1
+        if text.StartsWith(field, "code=") {
+            const code = parse.I64(bootkit.Slice(field, 5, text.ByteLen(field))) else {
+                continue
+            }
+            const narrow = i32.From(code) else {
+                continue
+            }
+            exit.Code = narrow
+        }
+        if field == "signaled=true" {
+            exit.Signaled = true
+        }
+        if text.StartsWith(field, "signal=") {
+            const number = parse.I64(bootkit.Slice(field, 7, text.ByteLen(field))) else {
+                continue
+            }
+            const narrow = i32.From(number) else {
+                continue
+            }
+            exit.Signal = narrow
+        }
+        if field == "watchdog=true" {
+            exit.Watchdog = true
+        }
+    }
+    exit
+}

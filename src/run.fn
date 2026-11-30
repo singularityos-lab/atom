@@ -1,0 +1,306 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.format
+import std.text
+
+// The runtime of one service: what it is doing and what it waits for.
+struct run {
+    name String
+    config ServiceConfig
+    state String
+    // Names what the unit waits for: a command of a list, its main program,
+    // a deadline. Empty means nothing is in progress.
+    phase String
+    step i32
+    // Names what to do once a group kill or a list of commands is over.
+    followUp String
+    mainProcess i32
+    mainExited bool
+    helper i32
+    helperIgnore bool
+    helperPath String
+    forked i32
+    lastExit ExitInfo
+    cleanEnd bool
+    stopping bool
+    stopRunning bool
+    starting bool
+    problem String
+    restartTimes bootkit.Names
+    restartCount i64
+    lastPing i64
+    watchdogPending bool
+    watchdogOnReady bool
+    hungTarget i32
+    hasIdentity bool
+    user i64
+    group i64
+    groups String
+    fileEnv bootkit.Names
+    startDeadline i64
+    budget i64
+    tries i32
+    notify i32
+    readySeen bool
+    passed String
+    fdName String
+    input i32
+    output i32
+    logName String
+    dryRun bool
+}
+
+struct runNode {
+    value run
+    next Option<own runNode>
+}
+
+// Takes the run of a unit out of a list; `out` is left alone when the unit
+// has none.
+fn runTaken($node Option<own runNode>, name String, &out run) Option<own runNode> {
+    match node {
+        None: .None
+        Some(held): {
+            const runNode { value as kept next } = held
+            if kept.name == name {
+                out = kept
+                return next
+            }
+            .Some(own runNode { value = kept next = runTaken($next, name, &out) })
+        }
+    }
+}
+
+fn emptyConfig() ServiceConfig {
+    ServiceConfig {
+        Name = ""
+        Kind = "simple"
+        ConditionPathExists = bootkit.NoNames()
+        ExecStartPre = bootkit.NoNames()
+        ExecStart = bootkit.NoNames()
+        ExecStartPost = bootkit.NoNames()
+        ExecStop = bootkit.NoNames()
+        ExecStopPost = bootkit.NoNames()
+        Environment = bootkit.NoNames()
+        EnvironmentFiles = bootkit.NoNames()
+        WorkingDir = ""
+        RemainAfterExit = false
+        NotifyAccess = "main"
+        PIDFile = ""
+        BusName = ""
+        User = ""
+        Group = ""
+        RuntimeDirectory = bootkit.NoNames()
+        StateDirectory = bootkit.NoNames()
+        Restart = "no"
+        RestartSec = 100000000
+        StartLimitInterval = 10000000000
+        StartLimitBurst = 5
+        WatchdogSec = 0
+        TimeoutStartSec = 0
+        RuntimeDir = "/run/atom"
+        Sched = Sched {
+            HasNice = false
+            Nice = 0
+            Policy = -1
+            Priority = 0
+            IOClass = -1
+            IOPriority = 0
+        }
+        Slice = DefaultSlice()
+        Limits = noLimits()
+    }
+}
+
+fn noExit() ExitInfo {
+    ExitInfo { Code = 0 Signaled = false Signal = 0 Watchdog = false }
+}
+
+fn newRun($config ServiceConfig) run {
+    const name = text.Copy(config.Name)
+    run {
+        name = text.Copy(name)
+        config = config
+        state = "inactive"
+        phase = ""
+        step = 0
+        followUp = ""
+        mainProcess = 0
+        mainExited = false
+        helper = 0
+        helperIgnore = false
+        helperPath = ""
+        forked = 0
+        lastExit = noExit()
+        cleanEnd = false
+        stopping = false
+        stopRunning = false
+        starting = false
+        problem = ""
+        restartTimes = bootkit.NoNames()
+        restartCount = 0
+        lastPing = 0
+        watchdogPending = false
+        watchdogOnReady = false
+        hungTarget = 0
+        hasIdentity = false
+        user = 0
+        group = 0
+        groups = ""
+        fileEnv = bootkit.NoNames()
+        startDeadline = 0
+        budget = 0
+        tries = 0
+        notify = -1
+        readySeen = false
+        passed = ""
+        fdName = ""
+        input = -1
+        output = -1
+        logName = name
+        dryRun = false
+    }
+}
+
+// Describes an exit for a log line or an event.
+fn exitText(exit ExitInfo) String {
+    "code=" + format.I32(exit.Code) + " signaled=" + format.Bool(exit.Signaled) + " signal=" +
+        format.I32(exit.Signal) + " watchdog=" + format.Bool(exit.Watchdog)
+}
+
+// Names an error of the kernel the way the logs of the manager always did.
+fn errnoText(error linux.Error) String {
+    match error {
+        Other(code): {
+            if code == 7 return "argument list too long"
+            if code == 8 return "exec format error"
+            if code == 11 return "resource temporarily unavailable"
+            if code == 12 return "cannot allocate memory"
+            if code == 20 return "not a directory"
+            if code == 21 return "is a directory"
+            if code == 24 return "too many open files"
+            if code == 26 return "text file busy"
+            if code == 36 return "file name too long"
+            if code == 40 return "too many levels of symbolic links"
+            if code == 98 return "address already in use"
+            "errno " + format.I32(code)
+        }
+        _: linux.Describe(error)
+    }
+}
+
+// Finds a program by its bare name in a list of directories separated by
+// colons, as a shell does. Returns nothing when no directory has it.
+fn lookPath(name String, directories String) String {
+    const size = text.ByteLen(directories)
+    var start u64 = 0
+    var index u64 = 0
+    while index <= size {
+        if index == size || bootkit.ByteAt(directories, index) == 58 {
+            var directory = bootkit.Slice(directories, start, index)
+            if directory == "" {
+                directory = "."
+            }
+            const candidate = directory + "/" + name
+            if runnable(candidate) return candidate
+            start = index + 1
+        }
+        index += 1
+    }
+    ""
+}
+
+fn runnable(path String) bool {
+    const status = linux.Status(path) else {
+        return false
+    }
+    !status.IsDirectory() && status.IsExecutable()
+}
+
+fn settingKey(entry String) String {
+    var equals = firstIndex(entry, 61)
+    if equals == 0 {
+        equals = firstIndex(bootkit.Slice(entry, 1, text.ByteLen(entry)), 61) + 1
+    }
+    if equals < 0 return ""
+    const at = u64.From(equals) else {
+        return ""
+    }
+    bootkit.Slice(entry, 0, at)
+}
+
+// Keeps the last setting of each name, in the order the kept ones appear,
+// and joins them with a NUL byte after each.
+fn environmentBlock(entries bootkit.Names) String {
+    var seen = bootkit.NoNames()
+    var kept = bootkit.NoNames()
+    var index = entries.Len()
+    while index > 0 {
+        index -= 1
+        const entry = entries.At(index)
+        if firstIndex(entry, 61) < 0 {
+            if entry != "" {
+                kept.Append($entry)
+            }
+            continue
+        }
+        const key = settingKey(entry)
+        if seen.Contains(key) continue
+        seen.Append($key)
+        kept.Append($entry)
+    }
+    var out = ""
+    index = kept.Len()
+    while index > 0 {
+        index -= 1
+        out += kept.At(index) + "\0"
+    }
+    out
+}
+
+// Joins the words of a command with a NUL byte after each.
+fn argumentBlock(words bootkit.Names) String {
+    var out = ""
+    var index = 0
+    while index < words.Len() {
+        out += words.At(index) + "\0"
+        index += 1
+    }
+    out
+}
+
+// Reports whether the conditions a unit puts on existing paths hold: every
+// plain one, and at least one of those marked with `|`.
+fn conditionsMet(conditions bootkit.Names) bool {
+    var triggerSeen = false
+    var triggerMet = false
+    var index = 0
+    while index < conditions.Len() {
+        var path = bootkit.Trim(conditions.At(index))
+        index += 1
+        const trigger = text.StartsWith(path, "|")
+        if trigger {
+            triggerSeen = true
+            path = bootkit.Trim(bootkit.Slice(path, 1, text.ByteLen(path)))
+        }
+        const negated = text.StartsWith(path, "!")
+        if negated {
+            path = bootkit.Trim(bootkit.Slice(path, 1, text.ByteLen(path)))
+        }
+        const met = bootkit.PathExists(path) != negated
+        if trigger {
+            triggerMet = triggerMet || met
+            continue
+        }
+        if !met return false
+    }
+    !triggerSeen || triggerMet
+}
+
+// Writes a group id as the kernel takes it; a negative one wraps around.
+fn groupNumber(value i64) String {
+    if value < 0 return format.I64(value + 4294967296)
+    format.I64(value)
+}

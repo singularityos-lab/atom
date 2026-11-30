@@ -1,0 +1,171 @@
+package sinty.atom
+
+import bootkit
+import std.format
+import std.fs
+import std.text
+
+fn quotedList(values bootkit.Names) String {
+    var out = "["
+    var index = 0
+    while index < values.Len() {
+        if index > 0 {
+            out += " "
+        }
+        out += quote(values.At(index))
+        index += 1
+    }
+    out + "]"
+}
+
+fn getLine(unit UnitFile, section String, key String) String {
+    const value = unit.Get(section, key)
+    var found = ""
+    var present = false
+    match value {
+        None: {}
+        Some(content): {
+            found = content
+            present = true
+        }
+    }
+    "get " + section + "." + key + "=" + quote(found) + " " + format.Bool(present) + " list=" +
+        quotedList(unit.List(section, key)) + " words=" + quotedList(unit.Words(section, key)) +
+        "\n"
+}
+
+fn accessLines(unit UnitFile) String {
+    getLine(unit, "Unit", "Description") + getLine(unit, "Unit", "After") +
+        getLine(unit, "Service", "Restart") + getLine(unit, "Service", "Type") +
+        getLine(unit, "Service", "Environment") + getLine(unit, "Install", "WantedBy") +
+        getLine(unit, "Nope", "Nope") + "bool=" +
+        format.Bool(unit.Bool("Service", "RemainAfterExit", false)) + "/" +
+        format.Bool(unit.Bool("Service", "Nope", true)) + " int=" +
+        format.I64(unit.Int("Service", "Nice", 7)) + "/" +
+        format.I64(unit.Int("Service", "Restart", 7)) + " dur=" +
+        format.I64(unit.Duration("Service", "RestartSec", 1000000000)) + "/" +
+        format.I64(unit.Duration("Service", "TimeoutStopSec", 9)) + " default=" +
+        unit.GetDefault("Service", "Type", "simple") + "\n"
+}
+
+fn parsed(path String) UnitFile {
+    const unit = ParseUnitFile(path)
+    match unit {
+        None: panic("cannot read a unit of the corpus")
+        Some(found): found
+    }
+}
+
+// Describes one unit of the corpus the way the reference tool did: as
+// read, with its own specifiers, with every specifier set, and through the
+// accessors.
+fn corpusEntry(path String) String {
+    var plain = parsed(path)
+    var out = plain.Dump()
+    plain.ResolveSpecifiers(SpecifiersFor(plain))
+    out += "-- own specifiers\n" + plain.Dump()
+    var full = parsed(path)
+    full.Name = "odd@my-inst\\x2dx.service"
+    full.Prefix = "odd"
+    full.Instance = "my-inst\\x2dx"
+    var specifiers = SpecifiersFor(full)
+    specifiers.Machine = "mid"
+    specifiers.Boot = "bid"
+    specifiers.Host = "box"
+    specifiers.Home = "/home/u"
+    specifiers.User = "u"
+    specifiers.UserID = "1000"
+    specifiers.RuntimeDir = "/run/user/1000"
+    full.ResolveSpecifiers(specifiers)
+    out + "-- full specifiers\n" + full.Dump() + accessLines(plain)
+}
+
+test "units are read, expanded and queried as the reference does" {
+    const directory = "testdata/units/corpus"
+    const wanted = fs.ReadTextSync("testdata/units/out/corpus.txt", 4194304) else {
+        panic("no reference")
+    }
+    const names = bootkit.ChildNames(directory).Sorted()
+    var out = ""
+    var index = 0
+    while index < names.Len() {
+        out += corpusEntry(directory + "/" + names.At(index))
+        index += 1
+    }
+    expect(names.Len() > 40)
+    expect(out == wanted)
+}
+
+fn spanLine(value String) String {
+    const span = ParseTimeSpan(value)
+    match span {
+        None: "span " + quote(value) + " 0 false\n"
+        Some(length): "span " + quote(value) + " " + format.I64(length) + " true\n"
+    }
+}
+
+fn splitLine(name String) String {
+    const parts = SplitName(name)
+    "split " + quote(name) + " " + quote(parts.Prefix) + " " + quote(parts.Instance) + " " +
+        quote(parts.Kind) + " kind=" + kindOfName(name) + "\n"
+}
+
+// Rebuilds a table of the reference by applying a function to the quoted
+// argument of each of its lines of one kind.
+fn tableOf(reference String, kind String) String {
+    var out = ""
+    var start u64 = 0
+    var index u64 = 0
+    const size = text.ByteLen(reference)
+    while index <= size {
+        if index == size || bootkit.ByteAt(reference, index) == 10 {
+            const line = bootkit.Slice(reference, start, index)
+            if text.StartsWith(line, kind + " ") {
+                out += line + "\n"
+            }
+            start = index + 1
+        }
+        index += 1
+    }
+    out
+}
+
+test "time spans are read as the reference reads them" {
+    const reference = fs.ReadTextSync("testdata/units/out/tables.txt", 65536) else {
+        panic("no reference")
+    }
+    const table = spanLine("") + spanLine("5") + spanLine("1.5") + spanLine("90s") +
+        spanLine("2min 30s") + spanLine("1h") + spanLine("1d 2h 3min 4s 5ms 6us") +
+        spanLine("1w") + spanLine("infinity") + spanLine("INFINITY") + spanLine("abc") +
+        spanLine("5 parsecs") + spanLine("1.5.2") + spanLine(".5") + spanLine("5.") +
+        spanLine("10ms") + spanLine("  7  ") + spanLine("3 sec") + spanLine("1H") +
+        spanLine("5MIN") + spanLine("0") + spanLine("100") + spanLine("1m30") + spanLine("s") +
+        spanLine("0.000000001")
+    expect(table == tableOf(reference, "span"))
+}
+
+test "unit names are split, escaped and unescaped as the reference does" {
+    const reference = fs.ReadTextSync("testdata/units/out/tables.txt", 65536) else {
+        panic("no reference")
+    }
+    const splits = splitLine("a.service") + splitLine("getty@tty1.service") + splitLine("noext") +
+        splitLine("a@b@c.timer") + splitLine("weird.name.socket") + splitLine("@.service") +
+        splitLine("x@.service") + splitLine(".service") + splitLine("a.bogus")
+    expect(splits == tableOf(reference, "split"))
+    const escapes = escapeLine("") + escapeLine("/dev/sda1") + escapeLine(".hidden") +
+        escapeLine("a b") + escapeLine("with-dash") + escapeLine("ok_.:AZaz09") +
+        escapeLine("tab\there") + escapeLine("/")
+    expect(escapes == tableOf(reference, "escape"))
+    const unescapes = unescapeLine("") + unescapeLine("plain") + unescapeLine("a-b") +
+        unescapeLine("dev-sda1") + unescapeLine("a\\x2db") + unescapeLine("\\x2e\\x2fx") +
+        unescapeLine("bad\\xzz") + unescapeLine("tail\\x2") + unescapeLine("home-user\\x20name")
+    expect(unescapes == tableOf(reference, "unescape"))
+}
+
+fn escapeLine(value String) String {
+    "escape " + quote(value) + " " + quote(EscapeName(value)) + "\n"
+}
+
+fn unescapeLine(value String) String {
+    "unescape " + quote(value) + " " + quote(UnescapeName(value)) + "\n"
+}

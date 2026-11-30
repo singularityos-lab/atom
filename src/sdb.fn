@@ -1,0 +1,519 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.bytes
+import std.format
+import std.fs
+import std.text
+
+// Where the control socket of the session lives.
+fn DefaultSDBSocket() String {
+    "/run/atom/sdb-control.sock"
+}
+
+// What the session socket controls: the debug bridge and the SIX bridge.
+struct SDBConfig {
+    Unit String
+    Marker String
+    // Names the only program, besides root, that may use the socket.
+    BrokerExecutable String
+    // Holds the group the socket belongs to; negative means not known.
+    GroupID i64
+    MinimumUID u32
+    SixUnit String
+    SixMarker String
+    SixBootState String
+    SixDownload String
+    SixBridge String
+}
+
+// Returns the configuration of a Sinty system, with no group yet.
+fn DefaultSDBConfig() SDBConfig {
+    SDBConfig {
+        Unit = "sdbd.service"
+        Marker = "/var/lib/sinty-sdb/enabled"
+        BrokerExecutable = "/usr/bin/ush-broker"
+        GroupID = -1
+        MinimumUID = 1000
+        SixUnit = "six-bridge.service"
+        SixMarker = "/var/lib/six-bridge/enabled"
+        SixBootState = "/boot/efi/EFI/atom/boot-state"
+        SixDownload = "/boot/rootfs/six-active.erofs.tmp"
+        SixBridge = "/usr/libexec/six-bridge-ota"
+    }
+}
+
+fn parentOf(path String) String {
+    const slash = lastIndex(path, 47)
+    if slash <= 0 return "/"
+    const at = u64.From(slash) else {
+        return "/"
+    }
+    bootkit.Slice(path, 0, at)
+}
+
+fn kernelProblem(what String, path String, error linux.Error) String {
+    what + " " + path + ": " + errnoText(error)
+}
+
+// Writes a file so that it survives a power cut: a new file beside it,
+// flushed, renamed over it, and the directory flushed too.
+fn writeSynced(path String, content String) Result<void, String> {
+    const fresh = path + ".new"
+    const descriptor = linux.OpenToReplace(fresh) else error {
+        return .Err(kernelProblem("open", fresh, error))
+    }
+    var written = true
+    if content != "" {
+        const put = linux.WriteSome(descriptor, bytes.FromText(content))
+        match put {
+            Ok(count): {
+                written = count == text.ByteLen(content)
+            }
+            Err(error): {
+                written = false
+            }
+        }
+    }
+    linux.CloseDescriptor(descriptor)
+    const flushed = linux.SyncPath(fresh)
+    var kept = written
+    match flushed {
+        Ok: {}
+        Err(error): {
+            kept = false
+        }
+    }
+    if !kept {
+        discard fs.RemoveFile(fresh)
+        return .Err("write " + fresh + ": cannot keep the file")
+    }
+    fs.Replace(fresh, path) else {
+        discard fs.RemoveFile(fresh)
+        return .Err("rename " + fresh + " " + path + ": cannot replace the file")
+    }
+    linux.SyncPath(parentOf(path)) else error {
+        return .Err(kernelProblem("sync", parentOf(path), error))
+    }
+    .Ok
+}
+
+fn removeIfThere(path String) Result<bool, String> {
+    if !bootkit.PathExists(path) return .Ok(false)
+    fs.RemoveFile(path) else {
+        return .Err("remove " + path + ": cannot remove the file")
+    }
+    .Ok(true)
+}
+
+fn syncParent(path String) Result<void, String> {
+    linux.SyncPath(parentOf(path)) else error {
+        return .Err(kernelProblem("sync", parentOf(path), error))
+    }
+    .Ok
+}
+
+methods Control {
+    // Starts to listen on the session socket, owned by the configured
+    // group and closed to everybody else.
+    fn ListenSDB(&self, &manager Manager, path String) Result<void, String> {
+        const incomplete = self.Sdb.Unit == "" || self.Sdb.Marker == "" ||
+            self.Sdb.BrokerExecutable == "" || self.Sdb.GroupID < 0 || self.Sdb.MinimumUID == 0
+        if incomplete return .Err("incomplete sdb control configuration")
+        if !makeDirectories(parentOf(path)) {
+            return .Err("mkdir " + parentOf(path) + ": cannot create the directory")
+        }
+        discard fs.RemoveFile(path)
+        const opened = linux.ListenLocal(path) else error {
+            return .Err("listen unix " + path + ": bind: " + errnoText(error))
+        }
+        const owned = linux.ChangeOwner(path, 0, self.Sdb.GroupID)
+        match owned {
+            Ok: {}
+            Err(error): {
+                linux.CloseDescriptor(opened)
+                discard fs.RemoveFile(path)
+                return .Err("set sdb control group: " + kernelProblem("chown", path, error))
+            }
+        }
+        const closed = linux.ChangeMode(path, 432)
+        match closed {
+            Ok: {}
+            Err(error): {
+                linux.CloseDescriptor(opened)
+                discard fs.RemoveFile(path)
+                return .Err("set sdb control mode: " + kernelProblem("chmod", path, error))
+            }
+        }
+        self.sdbListener = opened
+        manager.Engine.Watch(opened, "sdb")
+        .Ok
+    }
+
+    // Reports whether the peer of a session connection may use it: root,
+    // or the broker of the session run by an ordinary user.
+    fn sessionPeer(self, descriptor i32) bool {
+        const peer = self.peers.get(format.I32(descriptor))
+        if peer == "unknown" || peer == "" return false
+        const user = numberOf(firstWord(peer))
+        if user == 0 return true
+        if user < i64.From(self.Sdb.MinimumUID) return false
+        linux.SameFile("/proc/" + afterFirstWord(peer) + "/exe", self.Sdb.BrokerExecutable)
+    }
+
+    // Reads the trial the boot loader was told about: whether the next
+    // slot is on trial, and how many attempts it has left.
+    fn sixAttempts(self) i64 {
+        if self.Sdb.SixBootState == "" return -1
+        const content = fs.ReadTextSync(self.Sdb.SixBootState, 4096) else {
+            return -1
+        }
+        var target = false
+        var trial = false
+        var attempts i64 = 0
+        var lines = bootkit.NoNames()
+        const size = text.ByteLen(content)
+        var start u64 = 0
+        var index u64 = 0
+        while index <= size {
+            if index == size || bootkit.ByteAt(content, index) == 10 {
+                lines.Append(bootkit.Trim(bootkit.Slice(content, start, index)))
+                start = index + 1
+            }
+            index += 1
+        }
+        var entry = 0
+        while entry < lines.Len() {
+            const line = lines.At(entry)
+            entry += 1
+            if line == "target=next" || text.StartsWith(line, "target=") {
+                target = line == "target=next"
+            }
+            if text.StartsWith(line, "trial=") {
+                trial = line == "trial=1"
+            }
+            if text.StartsWith(line, "attempts=") {
+                attempts = numberOr(wholeNumber(bootkit.Slice(line, 9, text.ByteLen(line))), 0)
+                if attempts < 0 {
+                    attempts = 0
+                }
+            }
+        }
+        if !(target && trial) return -1
+        attempts
+    }
+
+    fn sixStagedKernel(self) bool {
+        const wanted = fs.ReadTextSync(parentOf(self.Sdb.SixMarker) + "/staged", 4096) else {
+            return false
+        }
+        const kernel = parentOf(self.Sdb.SixBootState) + "/kernelcache-next.efi"
+        const digest = bootkit.FileSHA256(kernel) else {
+            return false
+        }
+        bootkit.Trim(wanted) == digest
+    }
+
+    // Returns how far the SIX download is, in percent, or -1.
+    fn sixDownload(self, manager Manager) i64 {
+        const directory = parentOf(self.Sdb.SixMarker)
+        const state = manager.State(self.Sdb.SixUnit)
+        if state == "active" || state == "activating" {
+            const told = fs.ReadTextSync(directory + "/progress", 64)
+            match told {
+                Ok(content): {
+                    const percent = numberOr(wholeNumber(bootkit.Trim(content)), -1)
+                    if percent >= 0 && percent < 100 return percent
+                }
+                Err(error): {}
+            }
+        }
+        if self.Sdb.SixDownload == "" return -1
+        const size = fs.Size(self.Sdb.SixDownload) else {
+            return -1
+        }
+        const told = fs.ReadTextSync(directory + "/size", 64) else {
+            return -1
+        }
+        const total = numberOr(wholeNumber(bootkit.Trim(told)), 0)
+        const have = i64.From(size) else {
+            return -1
+        }
+        if total <= 0 || have >= total return -1
+        have * 100 / total
+    }
+
+    fn sixStatus(self, manager Manager) String {
+        if self.Sdb.SixMarker == "" return errorReply("six control not configured")
+        if !bootkit.PathExists(self.Sdb.SixMarker) return stateReply("off")
+        const attempts = self.sixAttempts()
+        if attempts > 0 && self.sixStagedKernel() return stateReply("ready")
+        const percent = self.sixDownload(manager)
+        if percent >= 0 return stateReply("downloading:" + format.I64(percent))
+        if attempts >= 0 return stateReply("waiting")
+        stateReply("on")
+    }
+
+    fn reply(&self, &manager Manager, descriptor i32, content String) void {
+        self.answer(&manager, descriptor, content)
+    }
+
+    fn enableSDB(&self, &manager Manager, descriptor i32) void {
+        const marker = text.Copy(self.Sdb.Marker)
+        if !makeDirectories(parentOf(marker)) {
+            self.reply(&manager, descriptor, errorReply("mkdir " + parentOf(marker)))
+            return
+        }
+        const opened = linux.OpenToAppend(marker)
+        match opened {
+            Err(error): {
+                self.reply(&manager, descriptor, errorReply(kernelProblem("open", marker, error)))
+                return
+            }
+            Ok(file): linux.CloseDescriptor(file)
+        }
+        const kept = linux.SyncPath(marker)
+        var problem = ""
+        match kept {
+            Ok: {}
+            Err(error): {
+                problem = kernelProblem("sync", marker, error)
+            }
+        }
+        if problem == "" {
+            const flushed = syncParent(marker)
+            match flushed {
+                Ok: {}
+                Err(reason): {
+                    problem = reason
+                }
+            }
+        }
+        if problem != "" {
+            discard fs.RemoveFile(marker)
+            discard syncParent(marker)
+            self.reply(&manager, descriptor, errorReply(problem))
+            return
+        }
+        const tag = "sdb-on " + format.I32(descriptor)
+        self.asks.set(tag, "")
+        manager.StartUnit(tag, self.Sdb.Unit)
+    }
+
+    fn disableSDB(&self, &manager Manager, descriptor i32) void {
+        const removed = removeIfThere(self.Sdb.Marker)
+        var problem = ""
+        match removed {
+            Err(reason): {
+                problem = reason
+            }
+            Ok(was): {
+                if was {
+                    const flushed = syncParent(self.Sdb.Marker)
+                    match flushed {
+                        Ok: {}
+                        Err(reason): {
+                            problem = reason
+                        }
+                    }
+                }
+            }
+        }
+        if problem != "" {
+            self.reply(&manager, descriptor, errorReply(problem))
+            return
+        }
+        const tag = "sdb-off " + format.I32(descriptor)
+        self.asks.set(tag, "")
+        manager.StopUnit(tag, self.Sdb.Unit)
+    }
+
+    fn enableSix(&self, &manager Manager, descriptor i32) void {
+        const marker = text.Copy(self.Sdb.SixMarker)
+        const directory = parentOf(marker)
+        if !makeDirectories(directory) {
+            self.reply(&manager, descriptor, errorReply("mkdir " + directory))
+            return
+        }
+        const fresh = !bootkit.PathExists(marker)
+        if fresh {
+            const names = bootkit.ChildNames(directory)
+            var index = 0
+            while index < names.Len() {
+                const name = names.At(index)
+                index += 1
+                if !text.StartsWith(name, "attempted") continue
+                const removed = fs.RemoveFile(directory + "/" + name)
+                match removed {
+                    Ok: {}
+                    Err(error): {
+                        const reply = errorReply("remove " + directory + "/" + name)
+                        self.reply(&manager, descriptor, reply)
+                        return
+                    }
+                }
+            }
+            const written = writeSynced(marker, "")
+            match written {
+                Ok: {}
+                Err(reason): {
+                    self.reply(&manager, descriptor, errorReply(reason))
+                    return
+                }
+            }
+        }
+        const tag = "six-on " + format.I32(descriptor)
+        var held = "old"
+        if fresh {
+            held = "fresh"
+        }
+        self.asks.set(tag, held)
+        manager.StartUnit(tag, self.Sdb.SixUnit)
+    }
+
+    fn disableSix(&self, &manager Manager, descriptor i32) void {
+        const marker = text.Copy(self.Sdb.SixMarker)
+        const removed = removeIfThere(marker)
+        const was = match removed {
+            Err(reason): {
+                self.reply(&manager, descriptor, errorReply(reason))
+                return
+            }
+            Ok(found): found
+        }
+        if was {
+            const flushed = syncParent(marker)
+            match flushed {
+                Ok: {}
+                Err(reason): {
+                    discard writeSynced(marker, "")
+                    self.reply(&manager, descriptor, errorReply(reason))
+                    return
+                }
+            }
+        }
+        var held = "off"
+        if was {
+            held = "on"
+        }
+        const key = format.I32(descriptor)
+        if manager.Knows(self.Sdb.SixUnit) {
+            self.asks.set("six-stopped " + key, held)
+            manager.StopUnit("six-stopped " + key, self.Sdb.SixUnit)
+            return
+        }
+        self.cancelSix(&manager, descriptor, was)
+    }
+
+    // Undoes a SIX trial once its bridge is stopped: through the bridge
+    // when it is installed, else by pointing the boot loader back.
+    fn cancelSix(&self, &manager Manager, descriptor i32, was bool) void {
+        const bridge = text.Copy(self.Sdb.SixBridge)
+        if bridge != "" && bootkit.PathExists(bridge) {
+            const tag = "six-cancel " + format.I32(descriptor)
+            var held = "off"
+            if was {
+                held = "on"
+            }
+            self.asks.set(tag, held)
+            manager.StartUnit(tag, "six-bridge-cancel.service")
+            return
+        }
+        if self.sixAttempts() >= 0 && self.sixStagedKernel() {
+            const written = writeSynced(self.Sdb.SixBootState, "target=active\n")
+            match written {
+                Ok: {}
+                Err(reason): {
+                    self.reply(&manager, descriptor, errorReply(reason))
+                    return
+                }
+            }
+        }
+        const status = self.sixStatus(manager)
+        self.reply(&manager, descriptor, status)
+    }
+
+    fn dispatchSDB(&self, &manager Manager, descriptor i32, request controlRequest) void {
+        if !self.sessionPeer(descriptor) {
+            self.reply(&manager, descriptor, errorReply("permission denied"))
+            return
+        }
+        const command = text.Copy(request.command)
+        if command == "sdb-status" {
+            const status = stateReply(manager.State(self.Sdb.Unit))
+            self.reply(&manager, descriptor, status)
+            return
+        }
+        if command == "six-status" {
+            const status = self.sixStatus(manager)
+            self.reply(&manager, descriptor, status)
+            return
+        }
+        if command == "sdb-enable" {
+            self.enableSDB(&manager, descriptor)
+            return
+        }
+        if command == "sdb-disable" {
+            self.disableSDB(&manager, descriptor)
+            return
+        }
+        const sixKnown = self.Sdb.SixMarker != "" && self.Sdb.SixUnit != ""
+        if (command == "six-enable" || command == "six-disable") && !sixKnown {
+            self.reply(&manager, descriptor, errorReply("six control not configured"))
+            return
+        }
+        if command == "six-enable" {
+            self.enableSix(&manager, descriptor)
+            return
+        }
+        if command == "six-disable" {
+            self.disableSix(&manager, descriptor)
+            return
+        }
+        if command == "session-reboot" {
+            self.reply(&manager, descriptor, self.shutdownReply(2))
+            return
+        }
+        if command == "session-poweroff" {
+            self.reply(&manager, descriptor, self.shutdownReply(15))
+            return
+        }
+        self.reply(&manager, descriptor, errorReply("unknown command: " + command))
+    }
+
+    fn finishedSDB(&self, &manager Manager, tag String, problem String) void {
+        const held = self.asks.get(tag)
+        self.asks.forget(tag)
+        const step = firstWord(tag)
+        const key = afterFirstWord(tag)
+        const descriptor = descriptorOf(key)
+        if step == "six-stopped" {
+            self.cancelSix(&manager, descriptor, held == "on")
+            return
+        }
+        if step == "sdb-on" && problem != "" {
+            discard fs.RemoveFile(self.Sdb.Marker)
+            discard syncParent(self.Sdb.Marker)
+        }
+        if step == "six-on" && problem != "" && held == "fresh" {
+            discard fs.RemoveFile(self.Sdb.SixMarker)
+            discard syncParent(self.Sdb.SixMarker)
+        }
+        if step == "six-cancel" && problem != "" && held == "on" {
+            discard writeSynced(self.Sdb.SixMarker, "")
+        }
+        if !self.stages.has(key) return
+        var reply = errorReply(problem)
+        if step == "six-cancel" && problem != "" {
+            reply = errorReply("cancel SIX: " + problem)
+        }
+        if problem == "" {
+            reply = stateReply(manager.State(self.Sdb.Unit))
+            if step == "six-on" || step == "six-cancel" {
+                reply = self.sixStatus(manager)
+            }
+        }
+        self.reply(&manager, descriptor, reply)
+    }
+}

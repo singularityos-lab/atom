@@ -1,0 +1,4 @@
+F boot.target|[Unit]\nWants=a.service d.service\n
+F a.service|[Service]\nType=oneshot\nExecStart=/bin/sh -c 'echo "hello <world> & done"; printf "sep\\342\\200\\250end"; echo; printf "quote\\042slash\\134tab\\011bell\\007"; echo; printf partial'\n
+F d.service|[Service]\nExecStart=/bin/sleep 30\n
+F fail.service|[Service]\nType=oneshot\nExecStart=/bin/false\n

@@ -1,0 +1,5 @@
+[Service]
+Type=forking
+PIDFile=%t/forking-ok.pid
+ExecStart=/bin/sh -c 'sleep 3 & echo $! > %t/forking-ok.pid; echo launched >> %t/%p.log'
+ExecStartPost=/bin/sh -c 'echo post >> %t/%p.log'

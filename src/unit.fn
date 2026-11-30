@@ -1,0 +1,327 @@
+package sinty.atom
+
+import bootkit
+import std.format
+import std.text
+
+// Returns the kind a unit name declares with its suffix: `service`,
+// `target`, `socket`, `timer`, `path`, `mount`, `slice` or `scope`, or
+// nothing for any other.
+fn kindOfName(name String) String {
+    const dot = lastIndex(name, 46)
+    if dot < 0 return ""
+    const start = u64.From(dot + 1) else {
+        return ""
+    }
+    const suffix = bootkit.Slice(name, start, text.ByteLen(name))
+    const kinds = " service target socket timer path mount slice scope "
+    const known = text.Find(kinds, " " + suffix + " ")
+    match known {
+        None: ""
+        Some(index): suffix
+    }
+}
+
+fn signed(index u64) i64 {
+    const value = i64.From(index) else {
+        return -1
+    }
+    value
+}
+
+// Returns the position of the last byte equal to code, or -1.
+fn lastIndex(value String, code u64) i64 {
+    var index = text.ByteLen(value)
+    while index > 0 {
+        index -= 1
+        if bootkit.ByteAt(value, index) == code return signed(index)
+    }
+    - 1
+}
+
+// Returns the position of the first byte equal to code, or -1.
+fn firstIndex(value String, code u64) i64 {
+    var index u64 = 0
+    while index < text.ByteLen(value) {
+        if bootkit.ByteAt(value, index) == code return signed(index)
+        index += 1
+    }
+    - 1
+}
+
+// The parts of a unit name: `prefix@instance.kind`.
+struct NameParts {
+    Prefix String
+    Instance String
+    Kind String
+}
+
+// Splits a unit name into its prefix, its instance and its kind.
+fn SplitName(name String) NameParts {
+    var stem = text.Copy(name)
+    var kind = ""
+    const dot = lastIndex(name, 46)
+    if dot >= 0 {
+        const at = u64.From(dot) else {
+            return NameParts { Prefix = stem Instance = "" Kind = "" }
+        }
+        stem = bootkit.Slice(name, 0, at)
+        kind = bootkit.Slice(name, at + 1, text.ByteLen(name))
+    }
+    const marker = firstIndex(stem, 64)
+    if marker < 0 return NameParts { Prefix = stem Instance = "" Kind = kind }
+    const at = u64.From(marker) else {
+        return NameParts { Prefix = stem Instance = "" Kind = kind }
+    }
+    NameParts {
+        Prefix = bootkit.Slice(stem, 0, at)
+        Instance = bootkit.Slice(stem, at + 1, text.ByteLen(stem))
+        Kind = kind
+    }
+}
+
+// A unit as its files describe it: sections of key and value lines, in the
+// order they were read.
+struct UnitFile {
+    Name String
+    // Holds the kind the name declares, or nothing when it declares none.
+    Kind String
+    Prefix String
+    Instance String
+    // Names the file the unit was read from.
+    Path String
+    // Tells that the unit is masked: linked to the null device.
+    Masked bool
+    Warnings bootkit.Names
+    sections bootkit.Names
+    entrySection bootkit.Names
+    entryKey bootkit.Names
+    entryValue bootkit.Names
+
+    // Lists the sections in the order they first appeared.
+    fn Sections(self) bootkit.Names {
+        bootkit.CopyNames(self.sections)
+    }
+
+    // Reports whether the unit has a section of that name.
+    fn HasSection(self, name String) bool {
+        self.sections.Contains(name)
+    }
+
+    fn openSection(&self, name String) void {
+        if !self.sections.Contains(name) {
+            self.sections.Append(text.Copy(name))
+        }
+    }
+
+    fn add(&self, section String, key String, value String) void {
+        self.entrySection.Append(text.Copy(section))
+        self.entryKey.Append(text.Copy(key))
+        self.entryValue.Append(text.Copy(value))
+    }
+
+    fn warn(&self, message String) void {
+        self.Warnings.Append(text.Copy(message))
+    }
+
+    // Returns the values a key was given in a section, in order. An empty
+    // assignment forgets the values before it.
+    fn List(self, section String, key String) bootkit.Names {
+        var out = bootkit.NoNames()
+        var index = 0
+        while index < self.entryKey.Len() {
+            if self.entrySection.At(index) == section && self.entryKey.At(index) == key {
+                const value = self.entryValue.At(index)
+                if value == "" {
+                    out = bootkit.NoNames()
+                } else {
+                    out.Append($value)
+                }
+            }
+            index += 1
+        }
+        out
+    }
+
+    // Returns the last value a key was given in a section.
+    fn Get(self, section String, key String) Option<String> {
+        const values = self.List(section, key)
+        if values.Len() == 0 return .None
+        .Some(values.At(values.Len() - 1))
+    }
+
+    // Returns the last value of a key, or a default when it has none.
+    fn GetDefault(self, section String, key String, missing String) String {
+        const value = self.Get(section, key)
+        match value {
+            None: text.Copy(missing)
+            Some(found): found
+        }
+    }
+
+    // Returns the words of every value of a key, in order.
+    fn Words(self, section String, key String) bootkit.Names {
+        var out = bootkit.NoNames()
+        const values = self.List(section, key)
+        var index = 0
+        while index < values.Len() {
+            appendFields(&out, values.At(index))
+            index += 1
+        }
+        out
+    }
+
+    // Reads a key as a yes or no, or returns the default when the value is
+    // missing or is neither.
+    fn Bool(self, section String, key String, missing bool) bool {
+        const value = self.Get(section, key)
+        match value {
+            None: missing
+            Some(found): {
+                const word = lowerASCII(bootkit.Trim(found))
+                if word == "1" || word == "yes" || word == "true" || word == "on" return true
+                if word == "0" || word == "no" || word == "false" || word == "off" return false
+                missing
+            }
+        }
+    }
+
+    // Reads a key as a whole number, or returns the default.
+    fn Int(self, section String, key String, missing i64) i64 {
+        const value = self.Get(section, key)
+        match value {
+            None: missing
+            Some(found): {
+                const number = wholeNumber(bootkit.Trim(found))
+                match number {
+                    None: missing
+                    Some(parsed): parsed
+                }
+            }
+        }
+    }
+
+    // Reads a key as a time span in nanoseconds, or returns the default.
+    fn Duration(self, section String, key String, missing i64) i64 {
+        const value = self.Get(section, key)
+        match value {
+            None: missing
+            Some(found): {
+                const span = ParseTimeSpan(found)
+                match span {
+                    None: missing
+                    Some(parsed): parsed
+                }
+            }
+        }
+    }
+
+    // Appends the sections and the warnings of another file, as a drop-in
+    // adds to the unit it extends.
+    fn Merge(&self, other UnitFile) void {
+        var index = 0
+        while index < other.sections.Len() {
+            self.openSection(other.sections.At(index))
+            index += 1
+        }
+        index = 0
+        while index < other.sections.Len() {
+            const section = other.sections.At(index)
+            var entry = 0
+            while entry < other.entryKey.Len() {
+                if other.entrySection.At(entry) == section {
+                    self.add(section, other.entryKey.At(entry), other.entryValue.At(entry))
+                }
+                entry += 1
+            }
+            index += 1
+        }
+        index = 0
+        while index < other.Warnings.Len() {
+            self.warn(other.Warnings.At(index))
+            index += 1
+        }
+    }
+
+    // Describes the unit as text: one line a section and one an entry, in
+    // section order, then the warnings.
+    fn Dump(self) String {
+        var out = "unit " + self.Name + " kind=" + self.Kind + " prefix=" + self.Prefix +
+            " instance=" + self.Instance + " masked=" + format.Bool(self.Masked) + "\n"
+        var index = 0
+        while index < self.sections.Len() {
+            const section = self.sections.At(index)
+            out += "[" + section + "]\n"
+            var entry = 0
+            while entry < self.entryKey.Len() {
+                if self.entrySection.At(entry) == section {
+                    out += self.entryKey.At(entry) + "=" + self.entryValue.At(entry) + "\n"
+                }
+                entry += 1
+            }
+            index += 1
+        }
+        index = 0
+        while index < self.Warnings.Len() {
+            out += "warning: " + self.Warnings.At(index) + "\n"
+            index += 1
+        }
+        out
+    }
+}
+
+// Creates a unit with no sections for a name.
+fn NewUnitFile(name String) UnitFile {
+    const parts = SplitName(name)
+    UnitFile {
+        Name = text.Copy(name)
+        Kind = kindOfName(name)
+        Prefix = text.Copy(parts.Prefix)
+        Instance = text.Copy(parts.Instance)
+        Path = ""
+        Masked = false
+        Warnings = bootkit.NoNames()
+        sections = bootkit.NoNames()
+        entrySection = bootkit.NoNames()
+        entryKey = bootkit.NoNames()
+        entryValue = bootkit.NoNames()
+    }
+}
+
+fn blankByte(code u64) bool {
+    code == 32 || code == 9 || code == 10 || code == 13 || code == 11 || code == 12
+}
+
+// Appends the words of a text, split at white space.
+fn appendFields(&out bootkit.Names, value String) void {
+    const size = text.ByteLen(value)
+    var start u64 = 0
+    var index u64 = 0
+    while index <= size {
+        if index == size || blankByte(bootkit.ByteAt(value, index)) {
+            if index > start {
+                out.Append(bootkit.Slice(value, start, index))
+            }
+            start = index + 1
+        }
+        index += 1
+    }
+}
+
+// Lowers the ASCII letters of a text.
+fn lowerASCII(value String) String {
+    var out = ""
+    var start u64 = 0
+    var index u64 = 0
+    const size = text.ByteLen(value)
+    while index < size {
+        const code = bootkit.ByteAt(value, index)
+        if code >= 65 && code <= 90 {
+            out += bootkit.Slice(value, start, index) +
+                bootkit.Slice("abcdefghijklmnopqrstuvwxyz", code - 65, code - 64)
+            start = index + 1
+        }
+        index += 1
+    }
+    out + bootkit.Slice(value, start, size)
+}

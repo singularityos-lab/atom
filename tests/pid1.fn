@@ -1,0 +1,240 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.bytes
+import std.env
+import std.format
+import std.fs
+import std.text
+
+// Splits a text at every bar, keeping the empty parts.
+fn barFields(value String) bootkit.Names {
+    var out = bootkit.NoNames()
+    if value == "" return out
+    const size = text.ByteLen(value)
+    var start u64 = 0
+    var index u64 = 0
+    while index <= size {
+        if index == size || bootkit.ByteAt(value, index) == 124 {
+            out.Append(bootkit.Slice(value, start, index))
+            start = index + 1
+        }
+        index += 1
+    }
+    out
+}
+
+fn caseLines(name String) bootkit.Names {
+    const content = fs.ReadTextSync("testdata/pid1/" + name, 1048576) else {
+        panic("no cases")
+    }
+    var lines = textLines(content)
+    if text.EndsWith(content, "\n\n") || content == "\n" {
+        lines.Append("")
+    }
+    lines
+}
+
+fn flagsLine(spec String) String {
+    const options = ParseInitOptions(barFields(spec))
+    var result = "target=" + quote(options.Target) + " force=" + format.Bool(options.Force) +
+        " exit=" + format.Bool(options.ExitAfter) + " dir=" + quote(options.UnitDir) +
+        " nodefaults=" + format.Bool(options.NoDefaults) + " debug=" + format.Bool(options.Debug) +
+        " timeout=" + format.I64(options.StartTimeout)
+    if options.Help {
+        result = "rc=2 stderr=" + quote(initUsage())
+    }
+    if options.Problem != "" {
+        result = "rc=2 stderr=" + quote(options.Problem + "\n" + initUsage())
+    }
+    "flags " + quote(spec) + ": " + result + "\n"
+}
+
+fn kmsgLine(spec String) String {
+    const record = replaced(spec, "|NL|", "\n")
+    const line = FormatKernelRecord(bytes.FromText(record))
+    match line {
+        None: "kmsg " + quote(spec) + ": false \"\"\n"
+        Some(content): "kmsg " + quote(spec) + ": true " + quote(lossyText(content)) + "\n"
+    }
+}
+
+fn mountLines() String {
+    var out = ""
+    const wanted = textLines(apiMountTable())
+    var index = 0
+    while index < wanted.Len() {
+        var fields = bootkit.NoNames()
+        appendFields(&fields, wanted.At(index))
+        index += 1
+        var data = ""
+        if fields.At(4) != "-" {
+            data = text.Copy(fields.At(4))
+        }
+        out += "mount " + fields.At(0) + " " + fields.At(1) + " " + fields.At(2) + " " +
+            fields.At(3) +
+            " " + quote(data) + " " + fields.At(5) + " " + fields.At(6) + "\n"
+    }
+    out
+}
+
+fn exhaustedLine(spec String) String {
+    var fields = bootkit.NoNames()
+    appendFields(&fields, spec)
+    const state = memoryState {
+        total = unsignedOf(fields.At(0))
+        available = unsignedOf(fields.At(1))
+        swapTotal = unsignedOf(fields.At(2))
+        swapFree = unsignedOf(fields.At(3))
+    }
+    const stalled = unsignedOf(fields.At(4))
+    const elapsed = unsignedOf(fields.At(5))
+    "exhausted " + spec + ": " + format.Bool(state.exhausted(stalled, elapsed)) + " percent=" +
+        format.U64(stalled * 100 / elapsed) + "\n"
+}
+
+fn victimLine(name String) String {
+    const victim = PickVictim("testdata/pid1/proc-" + name)
+    if !victim.Found return "victim " + name + ": none\n"
+    "victim " + name + ": session=" + format.I64(victim.Session) + " leader=" +
+        quote(victim.Leader) +
+        " bytes=" + format.U64(victim.Bytes) + " cgroup=" + quote(victim.Cgroup) + " pids=" +
+        victim.Processes + "\n"
+}
+
+fn hexText(data bytes.Bytes) String {
+    const size = data.Len() else {
+        return ""
+    }
+    var out = ""
+    var index u64 = 0
+    while index < size {
+        const value = data.At(index) else {
+            return out
+        }
+        out = out + hexDigit(value >> 4) + hexDigit(value & 15)
+        index += 1
+    }
+    out
+}
+
+fn drained(listener i32, label String) String {
+    var out = ""
+    var more = true
+    while more {
+        const got = linux.ReceiveDatagram(listener, 4096)
+        match got {
+            Ok(datagram): {
+                out += "sealed " + label + ": " + hexText(datagram.Data) + "\n"
+            }
+            Err(error): {
+                more = false
+            }
+        }
+    }
+    out + "sealed " + label + ": end\n"
+}
+
+fn exitWith(code i32, signaled bool, signal i32, watchdog bool) ExitInfo {
+    ExitInfo { Code = code Signaled = signaled Signal = signal Watchdog = watchdog }
+}
+
+fn sealedLines() String {
+    const scratch = fs.CreateTempDirectory(loaderScratch(), "atom-sealed-") else {
+        panic("no scratch directory")
+    }
+    var recorder = NewSealedRecorder()
+    recorder.Dictionary = "testdata/pid1/components"
+    recorder.Socket = scratch + "/socket"
+    recorder.Log("start", "")
+    recorder.Log("target", "1234 56")
+    const listener = linux.BindLocal(scratch + "/socket") else {
+        panic("cannot bind the collector")
+    }
+    var out = drained(listener, "before-flush")
+    recorder.Flush()
+    out += drained(listener, "flush")
+    recorder.UnitFailed("foo.service", exitWith(1, false, 0, false))
+    recorder.UnitFailed("getty@tty1.service", exitWith(-1, false, 0, false))
+    recorder.UnitFailed("foo.service", exitWith(0, true, 9, false))
+    recorder.UnitFailed("bar.service", exitWith(0, true, 6, true))
+    recorder.UnitRestarted("foo.service", 3)
+    recorder.UnitRestarted("foo.service", 300)
+    recorder.Log("shutdown", "1")
+    recorder.Log("target", "1 2 3 4")
+    recorder.Log("ready", "")
+    out += drained(listener, "events")
+    recorder.Log("bogus", "7")
+    recorder.Log("shutdown", "0")
+    out += drained(listener, "after-unknown")
+    linux.CloseDescriptor(listener)
+    // The scratch directory is only litter when it stays.
+    discard fs.RemoveTree(scratch, 16, 4)
+    out
+}
+
+test "the init reads its options, formats, picks and records as the reference does" {
+    const wanted = fs.ReadTextSync("testdata/pid1/go.txt", 4194304) else {
+        panic("no reference")
+    }
+    var out = ""
+    const flags = caseLines("flags.txt")
+    var index = 0
+    while index < flags.Len() {
+        out += flagsLine(flags.At(index))
+        index += 1
+    }
+    const records = caseLines("kmsg.txt")
+    index = 0
+    while index < records.Len() {
+        out += kmsgLine(records.At(index))
+        index += 1
+    }
+    const names = caseLines("names.txt")
+    index = 0
+    while index < names.Len() {
+        out += "hash " + quote(names.At(index)) + ": " + format.U64(unitHash(names.At(index))) +
+            "\n"
+        index += 1
+    }
+    out += mountLines()
+    const cgroups = caseLines("cgroups.txt")
+    index = 0
+    while index < cgroups.Len() {
+        out += "protected " + quote(cgroups.At(index)) + ": " +
+            format.Bool(protectedCgroup(cgroups.At(index))) + "\n"
+        index += 1
+    }
+    const read = readMemoryState("testdata/pid1/meminfo")
+    match read {
+        None: panic("no memory state")
+        Some(state): {
+            out += "meminfo: <nil> total=" + format.U64(state.total) + " available=" +
+                format.U64(state.available) + " swaptotal=" + format.U64(state.swapTotal) +
+                " swapfree=" + format.U64(state.swapFree) + " floor=" +
+                format.U64(state.floor()) + "\n"
+        }
+    }
+    out += "stall: <nil> " + format.U64(readFullStall("testdata/pid1/pressure")) + "\n"
+    const exhausted = caseLines("exhausted.txt")
+    index = 0
+    while index < exhausted.Len() {
+        out += exhaustedLine(exhausted.At(index))
+        index += 1
+    }
+    out += victimLine("runaway") + victimLine("guarded") + victimLine("tie") + victimLine("empty")
+    out += sealedLines()
+    const keep = env.Get("ATOM_PID1_OUT")
+    match keep {
+        Ok(found): match found {
+            Some(path): {
+                // The copy is only there to compare by hand.
+                discard bootkit.WritesText(path, out)
+            }
+            None: {}
+        }
+        Err(error): {}
+    }
+    expect(out == wanted)
+}

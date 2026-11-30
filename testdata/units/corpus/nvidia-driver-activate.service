@@ -1,0 +1,13 @@
+[Unit]
+Description=Activate the NVIDIA driver add-on (kernel-matched proprietary bundle)
+DefaultDependencies=no
+After=sinty-devd.service
+Before=basic.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nvidia-driver-activate
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,246 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.bytes
+import std.format
+import std.fs
+import std.text
+import std.time
+
+// Reads the number between the angle brackets a message starts with and
+// writes it as facility and severity, or returns nothing when it is not a
+// number. `close` is where the closing bracket is.
+fn syslogPriority(raw bytes.Bytes, close u64) String {
+    var index u64 = 1
+    var negative = false
+    var value i64 = 0
+    var seen = false
+    while index < close {
+        const code = raw.At(index) else {
+            return ""
+        }
+        const sign = index == 1 && (code == 43 || code == 45)
+        if sign {
+            negative = code == 45
+        }
+        if !sign {
+            if !digitByte(code) || value > 100000000000000000 return ""
+            value = value * 10 + numberOf(format.U64(code - 48))
+            seen = true
+        }
+        index += 1
+    }
+    if !seen return ""
+    if negative {
+        value = -value
+    }
+    format.I64(value / 8) + "." + format.I64(value % 8) + " "
+}
+
+// Turns one message sent to the system log into the line kept in the
+// file: the time, the facility and severity when the message names them,
+// and the message itself.
+fn FormatSyslogRecord(stamp String, raw bytes.Bytes) Option<own bytes.Bytes> {
+    const length = raw.Len() else {
+        return .None
+    }
+    var end = length
+    var trimming = true
+    while trimming && end > 0 {
+        const last = raw.At(end - 1) else {
+            return .None
+        }
+        if last == 10 || last == 0 {
+            end -= 1
+        } else {
+            trimming = false
+        }
+    }
+    var start u64 = 0
+    var priority = ""
+    const close = byteIndex(raw, 62, 0, end)
+    var first u64 = 0
+    if end > 0 {
+        const opening = raw.At(0) else {
+            return .None
+        }
+        first = opening
+    }
+    if first == 60 && close < end && close > 1 {
+        priority = syslogPriority(raw, close)
+        if priority != "" {
+            start = close + 1
+        }
+    }
+    const message = raw.Slice(start, end) else {
+        return .None
+    }
+    const opened = bytes.NewBuilder(length + 96) else {
+        return .None
+    }
+    var builder = opened
+    // The builder has room for the stamp, the message and the line end.
+    discard builder.Write(bytes.FromText(stamp + " " + priority))
+    // As above.
+    discard builder.Write(message)
+    // As above.
+    discard builder.WriteByte(10)
+    const line = builder.Finish() else {
+        return .None
+    }
+    .Some(line)
+}
+
+fn utcStamp() String {
+    const stamp = time.Now().FormatUtc() else {
+        return "1970-01-01T00:00:00Z"
+    }
+    stamp
+}
+
+fn syslogUsage() String {
+    "Usage of syslogd:\n" +
+        "  -kmsg string\n" +
+        "    \talso tee records here for the debug overlay (/dev/null to disable) " +
+        "(default \"/dev/kmsg\")\n" +
+        "  -output string\n    \tlog file to append to (default \"/var/log/messages\")\n" +
+        "  -socket string\n    \tdatagram socket to serve (default \"/dev/log\")\n"
+}
+
+// Runs the small system log daemon: it takes the messages programs send
+// to a datagram socket and appends them to a file, which it starts anew
+// when it has grown to eight mebibytes.
+fn SyslogMain(arguments bootkit.Names) i32 {
+    const flags = readFlags(arguments, "socket output kmsg", "", "")
+    if refused(flags, syslogUsage()) return 2
+    const socket = flags.Get("socket", "/dev/log")
+    const output = flags.Get("output", "/var/log/messages")
+    const tee = flags.Get("kmsg", "/dev/kmsg")
+    const named = !text.StartsWith(socket, "@")
+    if named {
+        // A directory that cannot be made shows as a bind error below.
+        discard makeDirectories(parentOf(socket))
+        // A socket left by an earlier run is in the way; none is fine.
+        discard fs.RemoveFile(socket)
+    }
+    const listener = linux.BindLocal(socket) else error {
+        complain(
+            "sinit syslogd: syslogd: bind " + socket + ": listen unixgram " + socket + ": bind: " +
+            errnoText(error) + "\n"
+        )
+        return 1
+    }
+    if named {
+        // Programs that cannot write to the socket only lose their logs.
+        discard linux.ChangeMode(socket, 438)
+    }
+    if !makeDirectories(parentOf(output)) {
+        complain("sinit syslogd: mkdir " + parentOf(output) + ": cannot create the directory\n")
+        return 1
+    }
+    const existed = bootkit.PathExists(output)
+    const file = linux.OpenToAppend(output) else error {
+        complain("sinit syslogd: open " + output + ": " + errnoText(error) + "\n")
+        return 1
+    }
+    if !existed {
+        // A log readable by more users than meant is still a log.
+        discard linux.ChangeDescriptorMode(file, 416)
+    }
+    var kernel i32 = -1
+    if tee != "" {
+        const opened = linux.OpenToAppend(tee)
+        match opened {
+            Ok(descriptor): {
+                kernel = descriptor
+            }
+            Err(error): {}
+        }
+    }
+    var size u64 = 0
+    const measured = linux.DescriptorSize(file)
+    match measured {
+        Ok(found): {
+            size = found
+        }
+        Err(error): {}
+    }
+    const poller = linux.NewPoller() else error {
+        complain("sinit syslogd: " + errnoText(error) + "\n")
+        return 1
+    }
+    poller.Watch(listener, 1) else error {
+        complain("sinit syslogd: " + errnoText(error) + "\n")
+        return 1
+    }
+    while true {
+        const ready = poller.Wait(-1)
+        match ready {
+            Ok(found): {}
+            Err(error): {
+                complain("sinit syslogd: " + errnoText(error) + "\n")
+                return 1
+            }
+        }
+        var reading = true
+        while reading {
+            const got = linux.ReceiveDatagram(listener, 65536)
+            match got {
+                Err(error): {
+                    if !linux.NothingYet(error) {
+                        complain("sinit syslogd: read unixgram " + socket + ": " +
+                            errnoText(error) + "\n")
+                        return 1
+                    }
+                    reading = false
+                }
+                Ok(datagram): {
+                    const line = FormatSyslogRecord(utcStamp(), datagram.Data)
+                    match line {
+                        None: {}
+                        Some(content): {
+                            const length = content.Len() else {
+                                continue
+                            }
+                            if length > 0 {
+                                size = keepSyslogLine(file, kernel, content, size, length)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    0
+}
+
+// Appends a line to the log, emptying the file first when the line would
+// take it past its limit, and returns the new size of the file.
+fn keepSyslogLine(file i32, kernel i32, line bytes.Bytes, size u64, length u64) u64 {
+    var held = size
+    if held + length > 8388608 {
+        const emptied = linux.Empty(file)
+        match emptied {
+            Ok: {
+                held = 0
+            }
+            Err(error): {
+                complain("syslogd: write: truncate: " + errnoText(error) + "\n")
+                return held
+            }
+        }
+    }
+    const written = linux.WriteSome(file, line)
+    match written {
+        Ok(count): {
+            held += count
+        }
+        Err(error): complain("syslogd: write: " + errnoText(error) + "\n")
+    }
+    if kernel >= 0 {
+        // The copy for the overlay is a courtesy; the file is the record.
+        discard linux.WriteSome(kernel, line)
+    }
+    held
+}

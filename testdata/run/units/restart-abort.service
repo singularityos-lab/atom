@@ -1,0 +1,7 @@
+[Unit]
+StartLimitBurst=1
+[Service]
+ExecStart=/bin/sh -c 'echo run >> %t/%p.log; kill -ABRT $$'
+Restart=on-abort
+RestartSec=50ms
+X-Settle=900

@@ -1,0 +1,214 @@
+package sinty.atom
+
+import bootkit
+import std.text
+
+// The options read from a command line, and the words left after them.
+struct flagSet {
+    names bootkit.Names
+    values bootkit.Names
+    // Lists the words after the options.
+    Rest bootkit.Names
+    // Holds what is wrong with the options; empty when nothing is.
+    Problem String
+    // Tells that only the usage was asked for.
+    Help bool
+
+    // Returns the value an option was given, or the fallback.
+    fn Get(self, name String, fallback String) String {
+        var found = text.Copy(fallback)
+        var index = 0
+        while index < self.names.Len() {
+            if self.names.At(index) == name {
+                found = text.Copy(self.values.At(index))
+            }
+            index += 1
+        }
+        found
+    }
+
+    // Reports whether a switch was turned on.
+    fn On(self, name String) bool {
+        self.Get(name, "false") == "true"
+    }
+}
+
+// One word of a command line, read as an option.
+struct flagWord {
+    name String
+    value String
+    // Tells that the value came with the word, after `=`.
+    given bool
+    // Tells that the word is not an option: the options end before it, or
+    // after it when it is `--`.
+    last bool
+    consumed bool
+    bad bool
+}
+
+fn readFlagWord(argument String) flagWord {
+    var word = flagWord {
+        name = ""
+        value = ""
+        given = false
+        last = false
+        consumed = false
+        bad = false
+    }
+    if text.ByteLen(argument) < 2 || !text.StartsWith(argument, "-") {
+        word.last = true
+        return word
+    }
+    var body = bootkit.Slice(argument, 1, text.ByteLen(argument))
+    if text.StartsWith(body, "-") {
+        body = bootkit.Slice(body, 1, text.ByteLen(body))
+    }
+    if body == "" {
+        word.last = true
+        word.consumed = true
+        return word
+    }
+    if text.StartsWith(body, "-") || text.StartsWith(body, "=") {
+        word.bad = true
+        return word
+    }
+    word.name = text.Copy(body)
+    const equals = firstIndex(body, 61)
+    if equals < 0 return word
+    const at = u64.From(equals) else {
+        return word
+    }
+    word.name = bootkit.Slice(body, 0, at)
+    word.value = bootkit.Slice(body, at + 1, text.ByteLen(body))
+    word.given = true
+    word
+}
+
+// Returns the text kept for a switch, `true` or `false`, or nothing when
+// the value given to it is neither.
+fn switchText(word flagWord) String {
+    if !word.given return "true"
+    const on = switchValue(word.value)
+    if on < 0 return ""
+    if on == 1 return "true"
+    "false"
+}
+
+// Which options a command knows, as names between spaces.
+struct flagKinds {
+    // Lists the options that take a value.
+    valued String
+    // Lists the options that are on or off.
+    switches String
+    // Lists the options whose value is a length of time such as `90s`.
+    spans String
+}
+
+// Keeps one option. `following` is the word after it, which is its value
+// when it brought none; `more` tells that there is such a word. Returns 0
+// when the option is refused, 1 when it was kept and 2 when it also took
+// the following word.
+fn keepFlag(&flags flagSet, word flagWord, following String, more bool, kinds flagKinds) i32 {
+    const name = text.Copy(word.name)
+    const switch = oneOf(name, kinds.switches)
+    const span = oneOf(name, kinds.spans)
+    if !switch && !span && !oneOf(name, kinds.valued) {
+        flags.Help = name == "help" || name == "h"
+        if !flags.Help {
+            flags.Problem = "flag provided but not defined: -" + name
+        }
+        return 0
+    }
+    var value = text.Copy(word.value)
+    var taken = 1
+    if switch {
+        value = switchText(word)
+    }
+    if switch && value == "" {
+        flags.Problem = "invalid boolean value " + quote(word.value) + " for -" + name +
+            ": parse error"
+        return 0
+    }
+    if !switch && !word.given {
+        if !more {
+            flags.Problem = "flag needs an argument: -" + name
+            return 0
+        }
+        value = text.Copy(following)
+        taken = 2
+    }
+    if span && !validSpan(value) {
+        flags.Problem = "invalid value " + quote(value) + " for flag -" + name + ": parse error"
+        return 0
+    }
+    flags.names.Append($name)
+    flags.values.Append($value)
+    taken
+}
+
+// Reads options written with one or two dashes, with a value after `=` or
+// as the next word; the switches take no value unless it follows `=`.
+// Reading stops at the first word that is not an option, or after `--`.
+fn readFlags(arguments bootkit.Names, valued String, switches String, spans String) flagSet {
+    var flags = flagSet {
+        names = bootkit.NoNames()
+        values = bootkit.NoNames()
+        Rest = bootkit.NoNames()
+        Problem = ""
+        Help = false
+    }
+    const kinds = flagKinds {
+        valued = text.Copy(valued)
+        switches = text.Copy(switches)
+        spans = text.Copy(spans)
+    }
+    var index = 0
+    var parsing = true
+    while parsing && index < arguments.Len() {
+        const word = readFlagWord(arguments.At(index))
+        parsing = !word.last
+        if !word.last || word.consumed {
+            index += 1
+        }
+        if word.last continue
+        if word.bad {
+            flags.Problem = "bad flag syntax: " + arguments.At(index - 1)
+            return flags
+        }
+        const more = index < arguments.Len()
+        var following = ""
+        if more {
+            following = text.Copy(arguments.At(index))
+        }
+        const taken = keepFlag(&flags, word, following, more, kinds)
+        if taken == 0 return flags
+        index += taken - 1
+    }
+    while index < arguments.Len() {
+        flags.Rest.Append(text.Copy(arguments.At(index)))
+        index += 1
+    }
+    flags
+}
+
+fn validSpan(value String) bool {
+    const span = clockSpan(value)
+    match span {
+        Some(found): true
+        None: false
+    }
+}
+
+// Tells what is wrong with a command line on standard error, with the
+// usage after it, and returns whether the caller is to give up.
+fn refused(flags flagSet, usage String) bool {
+    if flags.Help {
+        complain(usage)
+        return true
+    }
+    if flags.Problem != "" {
+        complain(flags.Problem + "\n" + usage)
+        return true
+    }
+    false
+}

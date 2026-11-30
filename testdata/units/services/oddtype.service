@@ -1,0 +1,4 @@
+[Service]
+ExecStart=/bin/true
+Type=exec oneshot
+Restart=on-failure always

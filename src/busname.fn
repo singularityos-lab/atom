@@ -1,0 +1,57 @@
+package sinty.atom
+
+import dbus
+import std.text
+
+fn ownerReply(reply dbus.Message) bool {
+    if !reply.IsReturn() return false
+    const arguments = reply.Arguments()
+    match arguments {
+        None: false
+        Some(decoder): {
+            var reader = decoder
+            const owned = reader.Bool()
+            !reader.Failed() && owned
+        }
+    }
+}
+
+// Connects to a bus and asks whether a well-known name has an owner.
+task ownerKnown($socket String, $name String) bool {
+    const connecting = spawn dbus.Connect($socket)
+    const connected = $connecting.wait()
+    const connection = connected else {
+        return false
+    }
+    var call = dbus.NewMethodCall(
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "NameHasOwner"
+    )
+    const created = dbus.NewEncoder()
+    const encoder = match created {
+        None: {
+            return false
+        }
+        Some(found): found
+    }
+    var body = encoder
+    body.String(name)
+    discard call.SetArguments("s", $body)
+    const calling = spawn dbus.Call($connection, $call)
+    const outcome = $calling.wait()
+    const dbus.Outcome { Connection Value } = outcome
+    const reply = Value else {
+        return false
+    }
+    ownerReply(reply)
+}
+
+// Reports whether a well-known name is owned on the bus behind a socket. A
+// bus that cannot be reached owns nothing.
+fn busNameOwned(socket String, name String) bool {
+    const asking = spawn ownerKnown(text.Copy(socket), text.Copy(name))
+    const owned = $asking.wait()
+    owned
+}

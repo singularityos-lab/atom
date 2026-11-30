@@ -1,0 +1,79 @@
+restart no code=0 signaled=false signal=0 watchdog=false clean=true -> false
+restart no code=1 signaled=false signal=0 watchdog=false clean=false -> false
+restart no code=255 signaled=false signal=0 watchdog=false clean=false -> false
+restart no code=0 signaled=true signal=6 watchdog=false clean=false -> false
+restart no code=0 signaled=true signal=9 watchdog=false clean=false -> false
+restart no code=0 signaled=true signal=15 watchdog=false clean=false -> false
+restart no code=0 signaled=false signal=0 watchdog=true clean=true -> false
+restart no code=0 signaled=true signal=6 watchdog=true clean=false -> false
+restart no code=3 signaled=false signal=0 watchdog=true clean=false -> false
+restart on-success code=0 signaled=false signal=0 watchdog=false clean=true -> true
+restart on-success code=1 signaled=false signal=0 watchdog=false clean=false -> false
+restart on-success code=255 signaled=false signal=0 watchdog=false clean=false -> false
+restart on-success code=0 signaled=true signal=6 watchdog=false clean=false -> false
+restart on-success code=0 signaled=true signal=9 watchdog=false clean=false -> false
+restart on-success code=0 signaled=true signal=15 watchdog=false clean=false -> false
+restart on-success code=0 signaled=false signal=0 watchdog=true clean=true -> true
+restart on-success code=0 signaled=true signal=6 watchdog=true clean=false -> false
+restart on-success code=3 signaled=false signal=0 watchdog=true clean=false -> false
+restart on-failure code=0 signaled=false signal=0 watchdog=false clean=true -> false
+restart on-failure code=1 signaled=false signal=0 watchdog=false clean=false -> true
+restart on-failure code=255 signaled=false signal=0 watchdog=false clean=false -> true
+restart on-failure code=0 signaled=true signal=6 watchdog=false clean=false -> true
+restart on-failure code=0 signaled=true signal=9 watchdog=false clean=false -> true
+restart on-failure code=0 signaled=true signal=15 watchdog=false clean=false -> true
+restart on-failure code=0 signaled=false signal=0 watchdog=true clean=true -> true
+restart on-failure code=0 signaled=true signal=6 watchdog=true clean=false -> true
+restart on-failure code=3 signaled=false signal=0 watchdog=true clean=false -> true
+restart on-abnormal code=0 signaled=false signal=0 watchdog=false clean=true -> false
+restart on-abnormal code=1 signaled=false signal=0 watchdog=false clean=false -> false
+restart on-abnormal code=255 signaled=false signal=0 watchdog=false clean=false -> false
+restart on-abnormal code=0 signaled=true signal=6 watchdog=false clean=false -> true
+restart on-abnormal code=0 signaled=true signal=9 watchdog=false clean=false -> true
+restart on-abnormal code=0 signaled=true signal=15 watchdog=false clean=false -> true
+restart on-abnormal code=0 signaled=false signal=0 watchdog=true clean=true -> true
+restart on-abnormal code=0 signaled=true signal=6 watchdog=true clean=false -> true
+restart on-abnormal code=3 signaled=false signal=0 watchdog=true clean=false -> true
+restart on-abort code=0 signaled=false signal=0 watchdog=false clean=true -> false
+restart on-abort code=1 signaled=false signal=0 watchdog=false clean=false -> false
+restart on-abort code=255 signaled=false signal=0 watchdog=false clean=false -> false
+restart on-abort code=0 signaled=true signal=6 watchdog=false clean=false -> true
+restart on-abort code=0 signaled=true signal=9 watchdog=false clean=false -> false
+restart on-abort code=0 signaled=true signal=15 watchdog=false clean=false -> false
+restart on-abort code=0 signaled=false signal=0 watchdog=true clean=true -> false
+restart on-abort code=0 signaled=true signal=6 watchdog=true clean=false -> true
+restart on-abort code=3 signaled=false signal=0 watchdog=true clean=false -> false
+restart on-watchdog code=0 signaled=false signal=0 watchdog=false clean=true -> false
+restart on-watchdog code=1 signaled=false signal=0 watchdog=false clean=false -> false
+restart on-watchdog code=255 signaled=false signal=0 watchdog=false clean=false -> false
+restart on-watchdog code=0 signaled=true signal=6 watchdog=false clean=false -> false
+restart on-watchdog code=0 signaled=true signal=9 watchdog=false clean=false -> false
+restart on-watchdog code=0 signaled=true signal=15 watchdog=false clean=false -> false
+restart on-watchdog code=0 signaled=false signal=0 watchdog=true clean=true -> true
+restart on-watchdog code=0 signaled=true signal=6 watchdog=true clean=false -> true
+restart on-watchdog code=3 signaled=false signal=0 watchdog=true clean=false -> true
+restart always code=0 signaled=false signal=0 watchdog=false clean=true -> true
+restart always code=1 signaled=false signal=0 watchdog=false clean=false -> true
+restart always code=255 signaled=false signal=0 watchdog=false clean=false -> true
+restart always code=0 signaled=true signal=6 watchdog=false clean=false -> true
+restart always code=0 signaled=true signal=9 watchdog=false clean=false -> true
+restart always code=0 signaled=true signal=15 watchdog=false clean=false -> true
+restart always code=0 signaled=false signal=0 watchdog=true clean=true -> true
+restart always code=0 signaled=true signal=6 watchdog=true clean=false -> true
+restart always code=3 signaled=false signal=0 watchdog=true clean=false -> true
+restart bogus code=0 signaled=false signal=0 watchdog=false clean=true -> false
+restart bogus code=1 signaled=false signal=0 watchdog=false clean=false -> false
+restart bogus code=255 signaled=false signal=0 watchdog=false clean=false -> false
+restart bogus code=0 signaled=true signal=6 watchdog=false clean=false -> false
+restart bogus code=0 signaled=true signal=9 watchdog=false clean=false -> false
+restart bogus code=0 signaled=true signal=15 watchdog=false clean=false -> false
+restart bogus code=0 signaled=false signal=0 watchdog=true clean=true -> false
+restart bogus code=0 signaled=true signal=6 watchdog=true clean=false -> false
+restart bogus code=3 signaled=false signal=0 watchdog=true clean=false -> false
+env ["A=1" "B=two words" "C=quoted value" "D=single" "E=\"unbalanced" "F=" "G=a=b=c" "H=" "I=\"" "J= spaced "]
+env ["A=1" "B=two words" "C=quoted value" "D=single" "E=\"unbalanced" "F=" "G=a=b=c" "H=" "I=\"" "J= spaced " "Z=last" "A=again"]
+env ["Z=last" "A=again" "A=1" "B=two words" "C=quoted value" "D=single" "E=\"unbalanced" "F=" "G=a=b=c" "H=" "I=\"" "J= spaced "]
+env error EnvironmentFile=/env/missing.env: open /env/missing.env: no such file or directory
+env []
+env []
+env []

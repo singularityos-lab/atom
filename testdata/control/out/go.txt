@@ -1,0 +1,38 @@
+{"cmd":"list-units"} -> {"ok":true,"units":[{"name":"a.service","kind":"service","state":"inactive"},{"name":"basic.target","kind":"target","state":"active"},{"name":"boot.target","kind":"target","state":"active"},{"name":"d.service","kind":"service","state":"inactive"},{"name":"sysinit.target","kind":"target","state":"active"}]}
+{"cmd":"status","unit":"a.service"} -> {"ok":true,"state":"inactive"}
+{"cmd":"status"} -> {"ok":false,"error":"status: unit required"}
+{"cmd":"start","unit":"a.service"} -> {"ok":true,"state":"inactive"}
+{"cmd":"logs","unit":"a.service"} -> {"ok":true,"lines":["hello \u003cworld\u003e \u0026 done","sep\u2028end","quote\"slash\\tab\tbell\u0007","partial"]}
+{"cmd":"logs"} -> {"ok":false,"error":"logs: unit required"}
+{"cmd":"logs","unit":"d.service"} -> {"ok":true}
+{"cmd":"start","unit":"d.service"} -> {"ok":true,"state":"active"}
+{"cmd":"status","unit":"d.service"} -> {"ok":true,"state":"active"}
+{"cmd":"restart","unit":"d.service"} -> {"ok":true,"state":"active"}
+{"cmd":"status","unit":"d.service"} -> {"ok":true,"state":"active"}
+{"cmd":"stop","unit":"d.service"} -> {"ok":true,"state":"inactive"}
+{"cmd":"status","unit":"d.service"} -> {"ok":true,"state":"inactive"}
+{"cmd":"start","unit":"fail.service"} -> {"ok":false,"error":"fail.service failed to start"}
+{"cmd":"start","unit":"nope.service"} -> {"ok":false,"error":"unknown unit nope.service"}
+{"cmd":"stop","unit":"zzz.service"} -> {"ok":false,"error":"unknown unit zzz.service"}
+{"cmd":"restart","unit":"yyy.service"} -> {"ok":false,"error":"unknown unit yyy.service"}
+{"cmd":"start"} -> {"ok":true,"state":"active"}
+{"cmd":"stop"} -> {"ok":true,"state":"active"}
+{"cmd":"daemon-reload"} -> {"ok":true,"state":"active"}
+{"cmd":"boot-confirm","unit":"a.service"} -> {"ok":true,"state":"inactive"}
+{"cmd":"reboot"} -> {"ok":false,"error":"reboot/poweroff is only available to the init (pid 1)"}
+{"cmd":"poweroff"} -> {"ok":false,"error":"reboot/poweroff is only available to the init (pid 1)"}
+{"cmd":"halt"} -> {"ok":false,"error":"reboot/poweroff is only available to the init (pid 1)"}
+{"cmd":"bogus"} -> {"ok":false,"error":"unknown command: bogus"}
+{"cmd":"status","unit":"x<y>&z \"q\" \\ é"} -> {"ok":true,"state":"unknown"}
+{"unit":"a.service"} -> {"ok":false,"error":"unknown command: "}
+not json -> EOF
+{"cmd":5} -> EOF
+{"cmd":"status","unit":7} -> EOF
+[] -> EOF
+{"cmd":"list-units","extra":[1,{"a":null}]} -> {"ok":true,"units":[{"name":"","kind":"","state":"active"},{"name":"a.service","kind":"service","state":"inactive"},{"name":"basic.target","kind":"target","state":"active"},{"name":"boot.target","kind":"target","state":"active"},{"name":"d.service","kind":"service","state":"inactive"},{"name":"fail.service","kind":"service","state":"failed"},{"name":"nope.service","kind":"service","state":"not-found"},{"name":"sysinit.target","kind":"target","state":"active"},{"name":"yyy.service","kind":"service","state":"not-found"}]}
+{"CMD":"status","Unit":"a.service"} -> {"ok":true,"state":"inactive"}
+{"cmd":"bogus","Cmd":"status","UNIT":"d.service"} -> {"ok":true,"state":"inactive"}
+{"cmd":null} -> {"ok":false,"error":"unknown command: "}
+{"cmd":"status","unit":null} -> {"ok":false,"error":"status: unit required"}
+{"cmd":"start","unit":"lonely.target"} -> {"ok":true,"state":"active"}
+{"cmd":"list-units"} -> {"ok":true,"units":[{"name":"","kind":"","state":"active"},{"name":"a.service","kind":"service","state":"inactive"},{"name":"basic.target","kind":"target","state":"active"},{"name":"boot.target","kind":"target","state":"active"},{"name":"d.service","kind":"service","state":"inactive"},{"name":"fail.service","kind":"service","state":"failed"},{"name":"lonely.target","kind":"target","state":"active"},{"name":"nope.service","kind":"service","state":"not-found"},{"name":"sysinit.target","kind":"target","state":"active"},{"name":"yyy.service","kind":"service","state":"not-found"}]}

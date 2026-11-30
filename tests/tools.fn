@@ -1,0 +1,217 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.bytes
+import std.env
+import std.format
+import std.fs
+import std.text
+
+fn toolCases(name String) bootkit.Names {
+    const content = fs.ReadTextSync("testdata/tools/" + name, 1048576) else {
+        panic("no cases")
+    }
+    var lines = textLines(content)
+    if text.EndsWith(content, "\n\n") {
+        lines.Append("")
+    }
+    lines
+}
+
+fn kept(name String, out String) void {
+    const keep = env.Get("ATOM_TOOLS_OUT")
+    match keep {
+        Ok(found): match found {
+            Some(path): {
+                // The copy is only there to compare by hand.
+                discard bootkit.WritesText(path + "-" + name, out)
+            }
+            None: {}
+        }
+        Err(error): {}
+    }
+}
+
+fn octalMode(value u32) String {
+    var rest = value & 511
+    var out = ""
+    while rest > 0 {
+        out = format.U32(rest & 7) + out
+        rest = rest >> 3
+    }
+    if out == "" return "0"
+    out
+}
+
+fn shell(command String) String {
+    const words = "sh\0-c\0" + command + "\0"
+    const ran = linux.RunFed("/bin/sh", words, bytes.FromText(""), 65536) else {
+        panic("cannot run the shell")
+    }
+    lossyText(ran.Output)
+}
+
+test "the system log formats its records as the reference does" {
+    const wanted = fs.ReadTextSync("testdata/tools/go-sysloggen.txt", 4194304) else {
+        panic("no reference")
+    }
+    var out = ""
+    const cases = toolCases("syslog.txt")
+    var index = 0
+    while index < cases.Len() {
+        const spec = cases.At(index)
+        index += 1
+        const raw = replaced(replaced(spec, "|NL|", "\n"), "|0|", "\0")
+        const line = FormatSyslogRecord("2023-11-14T22:13:20Z", bytes.FromText(raw))
+        match line {
+            None: panic("no line")
+            Some(content): {
+                out += "syslog " + quote(spec) + ": " + quote(lossyText(content)) + "\n"
+            }
+        }
+    }
+    kept("syslog", out)
+    expect(out == wanted)
+}
+
+test "the log keeper reads levels and rotates files as the reference does" {
+    const wanted = fs.ReadTextSync("testdata/tools/go-logkeepgen.txt", 4194304) else {
+        panic("no reference")
+    }
+    var out = ""
+    const cases = toolCases("levels.txt")
+    var index = 0
+    while index < cases.Len() {
+        const spec = cases.At(index)
+        index += 1
+        out += "level " + quote(spec) + ": " + format.U64(recordLevel(bytes.FromText(spec))) + "\n"
+    }
+    const scratch = fs.CreateTempDirectory(loaderScratch(), "atom-keep-") else {
+        panic("no scratch directory")
+    }
+    var names = bootkit.NoNames()
+    appendFields(
+        &names,
+        "kernel.0.log kernel.1.log kernel.3.log kernel.4.log labwc.0.log labwc.2.log"
+    )
+    index = 0
+    while index < names.Len() {
+        expect(bootkit.WritesText(scratch + "/" + names.At(index), names.At(index)))
+        index += 1
+    }
+    rotateLogs(scratch, 5)
+    const left = bootkit.ChildNames(scratch).Sorted()
+    out += "rotated:"
+    index = 0
+    while index < left.Len() {
+        const content = fs.ReadTextSync(scratch + "/" + left.At(index), 4096) else {
+            panic("cannot read a rotated file")
+        }
+        out += " " + left.At(index) + "=" + content
+        index += 1
+    }
+    out += "\n"
+    // The scratch directory is only litter when it stays.
+    discard fs.RemoveTree(scratch, 64, 4)
+    kept("logkeep", out)
+    expect(out == wanted)
+}
+
+fn coreRun(config CoreConfig, label String, max u64, core String, arguments String) String {
+    var limited = CoreConfig {
+        Directory = text.Copy(config.Directory)
+        Proc = text.Copy(config.Proc)
+        Kmsg = text.Copy(config.Kmsg)
+        MaxCore = max
+        MinFree = 0
+    }
+    var source = "/dev/null"
+    if core != "" {
+        source = "testdata/tools/" + core
+    }
+    const descriptor = linux.OpenToRead(source) else {
+        panic("cannot open the core")
+    }
+    var words = bootkit.NoNames()
+    appendFields(&words, arguments)
+    const saved = SaveCore(limited, words, descriptor)
+    linux.CloseDescriptor(descriptor)
+    match saved {
+        Ok: "run " + label + ": <nil>\n"
+        Err(reason): "run " + label + ": " + reason + "\n"
+    }
+}
+
+test "core dumps are kept, limited, skipped and recorded as the reference does" {
+    const wanted = fs.ReadTextSync("testdata/tools/go-coregen.txt", 4194304) else {
+        panic("no reference")
+    }
+    const scratch = fs.CreateTempDirectory(loaderScratch(), "atom-core-") else {
+        panic("no scratch directory")
+    }
+    expect(bootkit.WritesText(scratch + "/kmsg", ""))
+    expect(makeDirectories(scratch + "/proc/4242"))
+    expect(bootkit.WritesText(scratch + "/proc/4242/comm", "my app\n"))
+    expect(bootkit.WritesText(scratch + "/proc/4242/cmdline", "my app\0--flag\0va&lue\0"))
+    linux.SymbolicLink("/usr/bin/my<app>", scratch + "/proc/4242/exe") else {
+        panic("cannot link the executable")
+    }
+    const config = CoreConfig {
+        Directory = scratch + "/dumps"
+        Proc = scratch + "/proc"
+        Kmsg = scratch + "/kmsg"
+        MaxCore = 1073741824
+        MinFree = 0
+    }
+    const large u64 = 1073741824
+    var out = coreRun(config, "first", large, "core-large.bin", "4242 11 1700000000 1000")
+    out += coreRun(config, "truncated", 1000, "core-small.bin", "4243 6 1700000005 0")
+    out += coreRun(config, "second", large, "core-small.bin", "4242 11 1700000010 1000")
+    out += coreRun(config, "third", large, "core-small.bin", "4242 11 1700000020 1000")
+    out += coreRun(config, "loop", large, "core-small.bin", "4242 11 1700000030 1000")
+    out += coreRun(config, "later", large, "core-small.bin", "4242 11 1700000700 1000")
+    out += coreRun(config, "bad", large, "", "x 11 y 1000")
+    out += coreRun(config, "few", large, "", "1 2 3")
+    const names = bootkit.ChildNames(config.Directory).Sorted()
+    var index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        const full = config.Directory + "/" + name
+        const status = linux.Status(full) else {
+            panic("cannot look at a kept file")
+        }
+        if text.EndsWith(name, ".json") {
+            const content = fs.ReadTextSync(full, 1048576) else {
+                panic("cannot read a record")
+            }
+            out += "file " + name + " mode=" + octalMode(status.Mode) + "\n" + content
+            continue
+        }
+        const size = bootkit.Trim(shell("gzip -dc '" + full + "' | wc -c"))
+        const sum = firstWord(shell("gzip -dc '" + full + "' | sha256sum"))
+        out += "file " + name + " mode=" + octalMode(status.Mode) + " bytes=" + size + " sha=" +
+            sum + "\n"
+    }
+    const announced = fs.ReadTextSync(scratch + "/kmsg", 65536) else {
+        panic("no announcement")
+    }
+    out += "kmsg " + quote(announced) + "\n"
+    var cases = bootkit.NoNames()
+    cases.Append("my app")
+    cases.Append("")
+    cases.Append("a/b")
+    cases.Append("ok-name_1.2")
+    cases.Append("caffè")
+    cases.Append("x\ty")
+    index = 0
+    while index < cases.Len() {
+        out += "safe " + quote(cases.At(index)) + ": " + quote(safeName(cases.At(index))) + "\n"
+        index += 1
+    }
+    // The scratch directory is only litter when it stays.
+    discard fs.RemoveTree(scratch, 64, 4)
+    kept("core", out)
+    expect(out == wanted)
+}

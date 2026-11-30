@@ -1,0 +1,114 @@
+run first: <nil>
+run truncated: <nil>
+run second: <nil>
+run third: <nil>
+run loop: <nil>
+run later: <nil>
+run bad: coredump: bad arguments: strconv.Atoi: parsing "x": invalid syntax
+strconv.ParseInt: parsing "y": invalid syntax
+run few: coredump: want pid, signal, time and uid
+file 20231114T221320Z-my_app-4242.core.gz mode=600 bytes=100000 sha=6b4e3f3d1dee15db72c519f5962bad253dfc7d4183d7e30e656259ce1eeab007
+file 20231114T221320Z-my_app-4242.json mode=600
+{
+  "pid": 4242,
+  "uid": 1000,
+  "signal": 11,
+  "time": "2023-11-14T22:13:20Z",
+  "comm": "my app",
+  "exe": "/usr/bin/my\u003capp\u003e",
+  "cmdline": [
+    "my app",
+    "--flag",
+    "va\u0026lue"
+  ],
+  "core": "20231114T221320Z-my_app-4242.core.gz",
+  "core_bytes": 100000
+}
+file 20231114T221325Z-unknown-4243.core.gz mode=600 bytes=1000 sha=1d9d471927b6f0cbc77aed8969dfc6ef43ff35fdcdd8aa0032630c0063ff95a5
+file 20231114T221325Z-unknown-4243.json mode=600
+{
+  "pid": 4243,
+  "uid": 0,
+  "signal": 6,
+  "time": "2023-11-14T22:13:25Z",
+  "comm": "unknown",
+  "exe": "",
+  "cmdline": null,
+  "core": "20231114T221325Z-unknown-4243.core.gz",
+  "core_bytes": 1000,
+  "truncated": true
+}
+file 20231114T221330Z-my_app-4242.core.gz mode=600 bytes=5000 sha=eabfe070008f9ddc3e02f408d8c54eb977aa9fc5359255c23e64b6ff7ac3b38a
+file 20231114T221330Z-my_app-4242.json mode=600
+{
+  "pid": 4242,
+  "uid": 1000,
+  "signal": 11,
+  "time": "2023-11-14T22:13:30Z",
+  "comm": "my app",
+  "exe": "/usr/bin/my\u003capp\u003e",
+  "cmdline": [
+    "my app",
+    "--flag",
+    "va\u0026lue"
+  ],
+  "core": "20231114T221330Z-my_app-4242.core.gz",
+  "core_bytes": 5000
+}
+file 20231114T221340Z-my_app-4242.core.gz mode=600 bytes=5000 sha=eabfe070008f9ddc3e02f408d8c54eb977aa9fc5359255c23e64b6ff7ac3b38a
+file 20231114T221340Z-my_app-4242.json mode=600
+{
+  "pid": 4242,
+  "uid": 1000,
+  "signal": 11,
+  "time": "2023-11-14T22:13:40Z",
+  "comm": "my app",
+  "exe": "/usr/bin/my\u003capp\u003e",
+  "cmdline": [
+    "my app",
+    "--flag",
+    "va\u0026lue"
+  ],
+  "core": "20231114T221340Z-my_app-4242.core.gz",
+  "core_bytes": 5000
+}
+file 20231114T221350Z-my_app-4242.json mode=600
+{
+  "pid": 4242,
+  "uid": 1000,
+  "signal": 11,
+  "time": "2023-11-14T22:13:50Z",
+  "comm": "my app",
+  "exe": "/usr/bin/my\u003capp\u003e",
+  "cmdline": [
+    "my app",
+    "--flag",
+    "va\u0026lue"
+  ],
+  "core_bytes": 0,
+  "skipped": "crash loop"
+}
+file 20231114T222500Z-my_app-4242.core.gz mode=600 bytes=5000 sha=eabfe070008f9ddc3e02f408d8c54eb977aa9fc5359255c23e64b6ff7ac3b38a
+file 20231114T222500Z-my_app-4242.json mode=600
+{
+  "pid": 4242,
+  "uid": 1000,
+  "signal": 11,
+  "time": "2023-11-14T22:25:00Z",
+  "comm": "my app",
+  "exe": "/usr/bin/my\u003capp\u003e",
+  "cmdline": [
+    "my app",
+    "--flag",
+    "va\u0026lue"
+  ],
+  "core": "20231114T222500Z-my_app-4242.core.gz",
+  "core_bytes": 5000
+}
+kmsg "<3>sinit coredump: my app[4242] uid 1000 killed by signal 11, 20231114T222500Z-my_app-4242.core.gz\n"
+safe "my app": "my_app"
+safe "": "unknown"
+safe "a/b": "a_b"
+safe "ok-name_1.2": "ok-name_1.2"
+safe "caffè": "caff_"
+safe "x\ty": "x_y"

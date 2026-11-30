@@ -1,0 +1,8 @@
+[Unit]
+StartLimitBurst=3
+[Service]
+ExecStart=/bin/sh -c 'echo run >> %t/%p.log; exit 1'
+Restart=on-failure
+RestartSec=50ms
+ExecStopPost=/bin/sh -c 'echo stoppost >> %t/%p.log'
+X-Settle=1500

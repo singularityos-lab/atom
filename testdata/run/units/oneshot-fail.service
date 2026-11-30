@@ -1,0 +1,7 @@
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo one >> %t/%p.log'
+ExecStart=/bin/sh -c 'echo two >> %t/%p.log; exit 3'
+ExecStart=/bin/sh -c 'echo never >> %t/%p.log'
+ExecStartPost=/bin/sh -c 'echo post >> %t/%p.log'
+ExecStopPost=/bin/sh -c 'echo stoppost >> %t/%p.log'

@@ -1,0 +1,40 @@
+abs /cg/system.slice/x.service /cg
+create ok=true
+create-again ok=true
+apply-full ok=true
+apply-none ok=true
+apply-quota ok=true
+apply-missing ok=false
+controllers ok=true
+controllers-none ok=true
+addproc ok=true
+kill ok=true
+populated system.slice/a.service true ok=true
+populated system.slice/b.service false ok=true
+populated system.slice/c.service false ok=true
+populated system.slice/none.service false ok=false
+remove-busy ok=false
+create-empty ok=true
+remove-empty ok=true
+iocost ["nvme0n1" "sda" "vda"] ok=true
+file /block/dm-0/dev "253:0\n"
+file /block/loop0/dev "7:0\n"
+file /block/nodev/other "x"
+file /block/nvme0n1/dev "259:0\n"
+file /block/sda/dev "8:0\n"
+file /block/vda/dev "  254:0  \n"
+file /block/zram0/dev "252:0\n"
+file /cg/io.cost.qos "259:0 enable=1\n8:0 enable=1\n254:0 enable=1\n"
+file /cg/system.slice/a.service/cgroup.events "populated 1\nfrozen 0\n"
+file /cg/system.slice/b.service/cgroup.events "frozen 0\npopulated 0\n"
+file /cg/system.slice/c.service/cgroup.events "frozen 0\n"
+file /cg/user.slice/cgroup.subtree_control "+cpu +io +memory +pids"
+file /cg/user.slice/cpu.max "33000 100000"
+file /cg/user.slice/deep/x.service/cgroup.kill "1"
+file /cg/user.slice/deep/x.service/cgroup.procs "4242"
+file /cg/user.slice/deep/x.service/cpu.max "150000 100000"
+file /cg/user.slice/deep/x.service/cpu.weight "200"
+file /cg/user.slice/deep/x.service/io.weight "50"
+file /cg/user.slice/deep/x.service/memory.high "max"
+file /cg/user.slice/deep/x.service/memory.max "536870912"
+file /cg/user.slice/deep/x.service/pids.max "100"

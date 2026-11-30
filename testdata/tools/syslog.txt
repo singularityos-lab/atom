@@ -1,0 +1,16 @@
+<13>Nov 30 10:00:00 host app: hello
+no priority here
+<191>last facility
+<0>emerg|NL|
+<5>two lines|NL||NL|
+<x>bad
+<>empty
+<12
+>12<
+<+7>plus
+<-9>minus
+trailing zeros|0||0|
+<6>|NL|
+
+<999999999999>huge
+<3>bytes ok àè

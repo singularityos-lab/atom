@@ -1,0 +1,53 @@
+package sinty.atom
+
+import bootkit
+import linux
+
+// Brings the machine down when the ordered way returned instead: the
+// kernel's own trigger, then the ordered way again, a few times, so a box
+// whose first method does nothing still goes down.
+fn forceDown(&log BootLog, restart bool) i32 {
+    var key = "o"
+    if restart {
+        key = "b"
+    }
+    discard bootkit.WritesText("/proc/sys/kernel/sysrq", "1")
+    var attempt = 0
+    while attempt < 3 {
+        if !bootkit.WritesText("/proc/sysrq-trigger", key + "\n") {
+            log.Line("sysrq " + key + " failed: cannot write the trigger")
+        }
+        linux.Pause(500)
+        if restart {
+            discard linux.Restart()
+        } else {
+            discard linux.PowerOff()
+        }
+        attempt += 1
+    }
+    1
+}
+
+// Powers the machine off. It returns only when that failed.
+fn PowerOff(&log BootLog) i32 {
+    log.Line("powering off")
+    linux.Sync()
+    const done = linux.PowerOff()
+    match done {
+        Ok: {}
+        Err(error): log.Line("poweroff failed: " + errnoText(error) + ", escalating")
+    }
+    forceDown(&log, false)
+}
+
+// Restarts the machine. It returns only when that failed.
+fn Reboot(&log BootLog) i32 {
+    log.Line("rebooting")
+    linux.Sync()
+    const done = linux.Restart()
+    match done {
+        Ok: {}
+        Err(error): log.Line("reboot failed: " + errnoText(error) + ", escalating")
+    }
+    forceDown(&log, true)
+}

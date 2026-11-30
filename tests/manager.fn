@@ -1,0 +1,227 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.env
+import std.fs
+import std.text
+
+// What a manager scenario collects between two points of its story.
+struct story {
+    hooks bootkit.Names
+    scratch String
+    answer String
+    answered bool
+}
+
+// Lets the manager work until a request with the tag is over, or for the
+// given time when no tag is awaited.
+fn follow(&manager Manager, &told story, tag String, milliseconds i64) void {
+    const until = clock() + milliseconds * 1000000
+    told.answered = false
+    while clock() < until && !told.answered {
+        manager.Step(10)
+        var more = true
+        while more {
+            const event = manager.NextEvent()
+            more = event.Any()
+            if !more continue
+            if event.Kind == "starting" || event.Kind == "active" {
+                told.hooks.Append(event.Kind + " " + event.Unit)
+            }
+            if event.Kind == "error" {
+                told.hooks.Append(
+                    "error " + event.Unit + ": " + replaced(event.Detail, told.scratch, "%t")
+                )
+            }
+            if event.Kind == "stopped" {
+                told.hooks.Append("stopped " + event.Unit + " (" + event.Detail + ")")
+            }
+            if event.Kind == "finished" && event.Unit == tag && tag != "" {
+                told.answered = true
+                told.answer = replaced(event.Detail, told.scratch, "%t")
+            }
+        }
+    }
+}
+
+fn flushed(&told story) String {
+    const sorted = told.hooks.Sorted()
+    var out = ""
+    var index = 0
+    while index < sorted.Len() {
+        out += "hook " + sorted.At(index) + "\n"
+        index += 1
+    }
+    told.hooks = bootkit.NoNames()
+    out
+}
+
+fn listing(manager Manager, title String) String {
+    const units = manager.ListUnits()
+    "-- " + title + "\n" + units
+}
+
+fn outcome(told story, what String) String {
+    if !told.answered return what + ": NEVER FINISHED\n"
+    if told.answer == "" return what + ": ok\n"
+    what + ": " + told.answer + "\n"
+}
+
+fn fileLine(told story, name String) String {
+    var content = ""
+    const read = fs.ReadTextSync(told.scratch + "/" + name, 65536)
+    match read {
+        Ok(found): {
+            content = found
+        }
+        Err(error): {}
+    }
+    "file " + name + " " + quote(replaced(content, told.scratch, "%t")) + "\n"
+}
+
+// Connects to a socket, sends a line and returns the answer, while the
+// manager keeps working.
+fn exchange(&manager Manager, &told story, path String, message String) String {
+    const python = lookPath("python3", manager.Engine.SearchPath)
+    const script = "import socket,sys;s=socket.socket(socket.AF_UNIX);s.settimeout(5);" +
+        "s.connect(sys.argv[1]);s.sendall(sys.argv[2].encode());" +
+        "print(s.recv(200).decode().strip())"
+    var program = linux.NewProgram(
+        python,
+        "python3\0-c\0" + script + "\0" + path + "\0" + message + "\0"
+    )
+    const ends = linux.Pipe() else {
+        return "no pipe"
+    }
+    program.Output = ends.Writer
+    program.Error = ends.Writer
+    const started = linux.Start(program)
+    linux.CloseDescriptor(ends.Writer)
+    match started {
+        Err(error): {
+            linux.CloseDescriptor(ends.Reader)
+            return "cannot start the client"
+        }
+        Ok(process): {}
+    }
+    discard linux.DoNotWait(ends.Reader)
+    var out = ""
+    var open = true
+    const until = clock() + 8000000000
+    while open && clock() < until {
+        follow(&manager, &told, "", 20)
+        const chunk = linux.ReadSome(ends.Reader, 4096)
+        match chunk {
+            Err(error): {
+                open = linux.NothingYet(error)
+            }
+            Ok(data): {
+                const piece = lossyText(data)
+                open = piece != ""
+                out += piece
+            }
+        }
+    }
+    linux.CloseDescriptor(ends.Reader)
+    bootkit.Trim(out)
+}
+
+fn requested(&manager Manager, &told story, verb String, name String, label String) String {
+    if verb == "start" {
+        manager.StartUnit("ask", name)
+    } else {
+        manager.StopUnit("ask", name)
+    }
+    follow(&manager, &told, "ask", 30000)
+    outcome(told, label)
+}
+
+test "the manager builds, starts, serves and stops a tree as the reference does" {
+    const wanted = fs.ReadTextSync("testdata/manager/out/go.txt", 4194304) else {
+        panic("no reference")
+    }
+    const specification = fs.ReadTextSync("testdata/manager/tree.txt", 65536) else {
+        panic("no tree")
+    }
+    const scratch = fs.CreateTempDirectory(loaderScratch(), "atom-mgr-") else {
+        panic("cannot create a directory")
+    }
+    const root = scratch + "/units"
+    discard fs.CreateDirectory(root)
+    buildTree(root, specification)
+    var paths = bootkit.NoNames()
+    paths.Append(text.Copy(root))
+    var identity = NoSpecifiers()
+    identity.RuntimeDir = text.Copy(scratch)
+    const created = NewEngine("")
+    var engine = match created {
+        Err(reason): panic(reason)
+        Ok(found): found
+    }
+    engine.LogsOn = true
+    engine.StopTimeout = 300000000
+    var manager = NewManager($engine, Loader { Paths = paths Identity = identity })
+    var told = story {
+        hooks = bootkit.NoNames()
+        scratch = text.Copy(scratch)
+        answer = ""
+        answered = false
+    }
+    manager.Build("boot.target")
+    var out = "missing " + quotedList(manager.Missing()) + "\ncritical " +
+        quotedList(manager.Critical()) + "\ntimers " + quotedList(manager.TimerUnits()) + "\n"
+    out += listing(manager, "built")
+    manager.StartTarget("boot", "boot.target")
+    follow(&manager, &told, "boot", 30000)
+    out += "start boot.target: <nil>\n" + flushed(&told) + listing(manager, "started")
+    follow(&manager, &told, "", 300)
+    out += fileLine(told, "order.log") + fileLine(told, "sock.log")
+    out += "accept 1: " + quote(exchange(&manager, &told, scratch + "/acc.sock", "hello\n")) + "\n"
+    out += "accept 2: " + quote(exchange(&manager, &told, scratch + "/acc.sock", "again\n")) + "\n"
+    follow(&manager, &told, "", 300)
+    out += "accept logs: " + quote(withoutSuffix(manager.UnitLogs("acc.socket"), "\n")) + "\n"
+    out += "a logs: " + quote(withoutSuffix(manager.UnitLogs("a.service"), "\n")) + "\n"
+    out += flushed(&told)
+    out += requested(&manager, &told, "start", "e.service", "start e.service") + flushed(&told)
+    out += "states d=" + manager.State("d.service") + " e=" + manager.State("e.service") + "\n"
+    out += requested(
+        &manager,
+        &told,
+        "start",
+        "unknown-thing.service",
+        "start unknown-thing.service"
+    )
+    out += requested(&manager, &told, "start", "fail.service", "start fail.service")
+    out += requested(&manager, &told, "start", "lonely.target", "start lonely.target")
+    out += requested(&manager, &told, "start", "bad.service", "start bad.service")
+    out += requested(&manager, &told, "start", "a.service", "start a.service again")
+    out += requested(&manager, &told, "start", "later.target", "start later.target")
+    out += flushed(&told)
+    out += "states lonely=" + manager.State("lonely.target") + " never=" +
+        manager.State("never-loaded.service") + " nope=" + manager.State("nope.service") +
+        " masked=" + manager.State("masked.service") + " badsock=" +
+        manager.State("badsock.service") + "\n"
+    out += requested(&manager, &told, "stop", "e.service", "stop e.service")
+    out += requested(&manager, &told, "stop", "zzz.service", "stop zzz.service")
+    out += requested(&manager, &told, "stop", "boot.target", "stop boot.target unit")
+    out += requested(&manager, &told, "stop", "badsock.service", "stop badsock.service")
+    out += listing(manager, "before stop")
+    manager.StopTarget("halt", "boot.target")
+    follow(&manager, &told, "halt", 30000)
+    out += "stop boot.target: <nil>\n" + flushed(&told) + listing(manager, "stopped")
+    out += fileLine(told, "order.log")
+    const keep = env.Get("ATOM_MGR_OUT")
+    match keep {
+        Ok(found): match found {
+            Some(path): {
+                discard bootkit.WritesText(path, out)
+            }
+            None: {}
+        }
+        Err(error): {}
+    }
+    discard fs.RemoveTree(scratch, 4096, 16)
+    expect(!manager.Busy())
+    expect(out == wanted)
+}

@@ -1,0 +1,5 @@
+[Service]
+Type=notify
+WatchdogSec=400ms
+ExecStart=/bin/sh -c 'exec python3 -c "import os,socket,time;s=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM);a=os.environ[\"NOTIFY_SOCKET\"];s.sendto(b\"READY=1\",a);[(time.sleep(0.1),s.sendto(b\"WATCHDOG=1\",a)) for i in range(30)]"'
+X-Settle=1200

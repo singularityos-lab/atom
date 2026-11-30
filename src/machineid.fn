@@ -1,0 +1,89 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.bytes
+import std.fs
+import std.text
+
+fn hexDigit(value u64) String {
+    bootkit.Slice("0123456789abcdef", value, value + 1)
+}
+
+// Returns a fresh machine id, 32 lowercase hexadecimal digits, or nothing
+// when the kernel gave no random bytes.
+fn randomMachineID() String {
+    const random = linux.ReadRange("/dev/urandom", 0, 16) else {
+        return ""
+    }
+    const size = random.Len() else {
+        return ""
+    }
+    if size != 16 return ""
+    var out = ""
+    var index u64 = 0
+    while index < 16 {
+        const value = random.At(index) else {
+            return ""
+        }
+        out = out + hexDigit(value >> 4) + hexDigit(value & 15)
+        index += 1
+    }
+    out
+}
+
+fn fileHasContent(path String) bool {
+    const size = fs.Size(path) else {
+        return false
+    }
+    size > 0
+}
+
+fn writeReadOnly(path String, content String) bool {
+    const descriptor = linux.OpenToReplace(path) else {
+        return false
+    }
+    var written = true
+    if content != "" {
+        const put = linux.WriteSome(descriptor, bytes.FromText(content))
+        match put {
+            Ok(count): {
+                written = count == text.ByteLen(content)
+            }
+            Err(error): {
+                written = false
+            }
+        }
+    }
+    linux.CloseDescriptor(descriptor)
+    discard linux.ChangeMode(path, 292)
+    written
+}
+
+// Makes sure the machine has an id, which programs such as the message
+// bus refuse to start without. On a read-only /etc the id lasts for this
+// boot only: it is kept in /run and shown at the usual place.
+fn SeedMachineID(&log BootLog, path String, runPath String) void {
+    if fileHasContent(path) return
+    const id = randomMachineID()
+    if id == "" {
+        log.Line("machine-id: no random bytes")
+        return
+    }
+    if writeReadOnly(path, id + "\n") {
+        log.Line("seeded machine-id")
+        return
+    }
+    if !writeReadOnly(runPath, id + "\n") {
+        log.Line("machine-id: write /run: cannot write the file")
+        return
+    }
+    if !bootkit.PathExists(path) {
+        discard writeReadOnly(path, "")
+    }
+    const bound = linux.Mount(runPath, path, "", linux.BindMount(), "")
+    match bound {
+        Ok: log.Line("seeded transient machine-id (read-only /etc, bind-mounted)")
+        Err(error): log.Line("machine-id: bind-mount: " + errnoText(error))
+    }
+}

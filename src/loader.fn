@@ -1,0 +1,245 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.fs
+import std.text
+
+// The directories units are looked for in, the first winning.
+fn DefaultSearchPath() bootkit.Names {
+    var paths = bootkit.NoNames()
+    paths.Append("/etc/atom/system")
+    paths.Append("/run/atom/system")
+    paths.Append("/usr/lib/atom/system")
+    paths.Append("/etc/systemd/system")
+    paths.Append("/run/systemd/system")
+    paths.Append("/usr/lib/systemd/system")
+    paths.Append("/lib/systemd/system")
+    paths
+}
+
+// The units a unit was enabled to pull in, through its `.wants` and
+// `.requires` directories.
+struct EnabledDeps {
+    Wants bootkit.Names
+    Requires bootkit.Names
+}
+
+fn isFile(path String) bool {
+    const status = linux.Status(path) else {
+        return false
+    }
+    !status.IsDirectory()
+}
+
+fn isDirectoryEntry(path String) bool {
+    const status = linux.LinkStatus(path) else {
+        return false
+    }
+    status.IsDirectory()
+}
+
+// Returns the last component of what a symbolic link points to, or nothing
+// for a path that is not a link.
+fn linkBaseName(path String) String {
+    const target = linux.ReadLink(path) else {
+        return ""
+    }
+    baseName(target)
+}
+
+fn isMasked(path String) bool {
+    const resolved = linux.ResolvePath(path) else {
+        return false
+    }
+    resolved == "/dev/null"
+}
+
+// Finds and reads units from the search path, with their drop-ins applied
+// and their specifiers expanded.
+struct Loader {
+    Paths bootkit.Names
+    // Holds the specifiers of the machine; an empty one keeps its default.
+    Identity Specifiers
+
+    fn findFragment(self, name String) String {
+        var index = 0
+        while index < self.Paths.Len() {
+            const full = self.Paths.At(index) + "/" + name
+            index += 1
+            if isFile(full) return full
+            const alias = linkBaseName(full)
+            if alias == "" || alias == name continue
+            var other = 0
+            while other < self.Paths.Len() {
+                const candidate = self.Paths.At(other) + "/" + alias
+                if isFile(candidate) return candidate
+                other += 1
+            }
+        }
+        const parts = SplitName(name)
+        if parts.Instance == "" || parts.Prefix == "" || parts.Kind == "" return ""
+        const template = parts.Prefix + "@." + parts.Kind
+        index = 0
+        while index < self.Paths.Len() {
+            const full = self.Paths.At(index) + "/" + template
+            if isFile(full) return full
+            index += 1
+        }
+        ""
+    }
+
+    // Lists the drop-in directories of a unit, the lowest precedence first
+    // and the template's before the instance's.
+    fn dropinDirectories(self, name String) bootkit.Names {
+        const parts = SplitName(name)
+        var directories = bootkit.NoNames()
+        var index = self.Paths.Len()
+        while index > 0 {
+            index -= 1
+            const path = self.Paths.At(index)
+            if parts.Instance != "" && parts.Prefix != "" && parts.Kind != "" {
+                directories.Append(path + "/" + parts.Prefix + "@." + parts.Kind + ".d")
+            }
+            directories.Append(path + "/" + name + ".d")
+        }
+        directories
+    }
+
+    fn specifiersFor(self, unit UnitFile) Specifiers {
+        var specifiers = SpecifiersFor(unit)
+        if self.Identity.Host != "" {
+            specifiers.Host = text.Copy(self.Identity.Host)
+        }
+        if self.Identity.Home != "" {
+            specifiers.Home = text.Copy(self.Identity.Home)
+        }
+        if self.Identity.Machine != "" {
+            specifiers.Machine = text.Copy(self.Identity.Machine)
+        }
+        if self.Identity.Boot != "" {
+            specifiers.Boot = text.Copy(self.Identity.Boot)
+        }
+        if self.Identity.User != "" {
+            specifiers.User = text.Copy(self.Identity.User)
+        }
+        if self.Identity.UserID != "" {
+            specifiers.UserID = text.Copy(self.Identity.UserID)
+        }
+        if self.Identity.RuntimeDir != "" {
+            specifiers.RuntimeDir = text.Copy(self.Identity.RuntimeDir)
+        }
+        specifiers
+    }
+
+    // Loads a unit by name. A unit with no file of its own is still
+    // returned, empty but for its drop-ins; a masked one is returned with
+    // nothing read. Fails only when the file is there and cannot be read.
+    fn Load(self, name String) Result<UnitFile, String> {
+        const path = self.findFragment(name)
+        var unit = NewUnitFile(name)
+        if path != "" {
+            if isMasked(path) {
+                unit.Path = path
+                unit.Masked = true
+                return .Ok(unit)
+            }
+            const content = fs.ReadTextSync(path, 4194304) else {
+                return .Err("cannot read " + path)
+            }
+            unit = ParseUnit(name, content)
+            unit.Path = path
+        }
+        const directories = self.dropinDirectories(name)
+        var index = 0
+        while index < directories.Len() {
+            applyDropins(&unit, directories.At(index))
+            index += 1
+        }
+        unit.ResolveSpecifiers(self.specifiersFor(unit))
+        .Ok(unit)
+    }
+
+    // Returns the name a unit is an alias of, or its own name.
+    fn aliasTarget(self, name String) String {
+        var index = 0
+        while index < self.Paths.Len() {
+            const path = self.Paths.At(index) + "/" + name
+            index += 1
+            const status = linux.LinkStatus(path) else {
+                continue
+            }
+            if !status.IsSymbolicLink() return text.Copy(name)
+            const alias = linkBaseName(path)
+            if alias != "" return alias
+            return text.Copy(name)
+        }
+        text.Copy(name)
+    }
+
+    fn linksIn(self, first String, second String) bootkit.Names {
+        var found = bootkit.NoNames()
+        var index = 0
+        while index < self.Paths.Len() {
+            collectLinks(&found, self.Paths.At(index) + "/" + first)
+            if second != "" {
+                collectLinks(&found, self.Paths.At(index) + "/" + second)
+            }
+            index += 1
+        }
+        found
+    }
+
+    // Returns the units enabled under a unit, and under the unit it is an
+    // alias of.
+    fn EnabledDeps(self, name String) EnabledDeps {
+        const alias = self.aliasTarget(name)
+        var second = ""
+        if alias != name {
+            second = alias
+        }
+        var wants = self.linksIn(name + ".wants", "")
+        var requires = self.linksIn(name + ".requires", "")
+        if second != "" {
+            wants = self.linksIn(name + ".wants", second + ".wants")
+            requires = self.linksIn(name + ".requires", second + ".requires")
+        }
+        EnabledDeps { Wants = wants Requires = requires }
+    }
+}
+
+fn collectLinks(&found bootkit.Names, directory String) void {
+    const names = bootkit.ChildNames(directory).Sorted()
+    var index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        if isDirectoryEntry(directory + "/" + name) || found.Contains(name) continue
+        found.Append(text.Copy(name))
+    }
+}
+
+// Merges the `.conf` files of a drop-in directory into a unit, in the
+// order of their names.
+fn applyDropins(&unit UnitFile, directory String) void {
+    const names = bootkit.ChildNames(directory).Sorted()
+    var index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        const path = directory + "/" + name
+        if !text.EndsWith(name, ".conf") || isDirectoryEntry(path) continue
+        const dropin = ParseUnitFile(path)
+        match dropin {
+            None: {}
+            Some(found): {
+                unit.Merge(found)
+            }
+        }
+    }
+}
+
+// Creates a loader for the default search path and no machine identity.
+fn NewLoader() Loader {
+    Loader { Paths = DefaultSearchPath() Identity = NoSpecifiers() }
+}

@@ -1,0 +1,4 @@
+[Service]
+ExecStart=/bin/ok
+IOSchedulingClass=idle
+IOSchedulingPriority=8

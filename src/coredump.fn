@@ -1,0 +1,512 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.bytes
+import std.format
+import std.fs
+import std.json
+import std.parse
+import std.text
+import std.time
+
+extern c fn gzipSaveNative(
+    source i32,
+    path String,
+    max u64,
+    &copied u64,
+    &truncated i32
+) i32 as atom_gzip_save
+
+extern c fn drainNative(source i32) void as atom_drain
+
+// What is kept about one program that the kernel ended with a core dump.
+struct CoreRecord {
+    // Holds the process id the program had.
+    PID i64
+    // Holds the numeric id of the user it ran as.
+    UID i64
+    // Holds the signal that ended it.
+    Signal i64
+    // Holds when it ended, in seconds since 1970 UTC.
+    Time i64
+    // Names the program as the kernel knew it.
+    Comm String
+    // Names its executable file.
+    Exe String
+    // Lists the words of its command line.
+    Cmdline bootkit.Names
+    // Names the file its memory was kept in; empty when none was kept.
+    Core String
+    // Holds how many bytes of its memory were read.
+    CoreBytes u64
+    // Tells that its memory was larger than what is kept.
+    Truncated bool
+    // Tells why its memory was not kept; empty when it was.
+    Skipped String
+}
+
+// Writes a moment as `2026-11-30T10:00:00Z`.
+fn utcText(seconds i64) String {
+    const unsigned = u64.From(seconds) else {
+        return "0001-01-01T00:00:00Z"
+    }
+    const stamp = time.FromUnix(unsigned).FormatUtc() else {
+        return "0001-01-01T00:00:00Z"
+    }
+    stamp
+}
+
+// Reads a moment written by `utcText` back into seconds since 1970 UTC,
+// or -1 when it is written otherwise.
+fn utcSeconds(stamp String) i64 {
+    if text.ByteLen(stamp) < 20 return -1
+    const year = parse.I64(bootkit.Slice(stamp, 0, 4)) else {
+        return -1
+    }
+    const month = parse.I64(bootkit.Slice(stamp, 5, 7)) else {
+        return -1
+    }
+    const day = parse.I64(bootkit.Slice(stamp, 8, 10)) else {
+        return -1
+    }
+    const hour = parse.I64(bootkit.Slice(stamp, 11, 13)) else {
+        return -1
+    }
+    const minute = parse.I64(bootkit.Slice(stamp, 14, 16)) else {
+        return -1
+    }
+    const second = parse.I64(bootkit.Slice(stamp, 17, 19)) else {
+        return -1
+    }
+    var shifted = year
+    if month <= 2 {
+        shifted -= 1
+    }
+    const era = shifted / 400
+    const yearOfEra = shifted - era * 400
+    var monthIndex = month - 3
+    if month <= 2 {
+        monthIndex = month + 9
+    }
+    const dayOfYear = (monthIndex * 153 + 2) / 5 + day - 1
+    const dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+    const days = era * 146097 + dayOfEra - 719468
+    days * 86400 + hour * 3600 + minute * 60 + second
+}
+
+// Keeps the letters, digits, dashes, underscores and dots of a name and
+// turns everything else into an underscore, so that it can be a file name.
+fn safeName(name String) String {
+    var out = ""
+    const size = text.ByteLen(name)
+    var index u64 = 0
+    while index < size {
+        const code = bootkit.ByteAt(name, index)
+        var width u64 = 1
+        if code >= 240 {
+            width = 4
+        }
+        if code >= 224 && code < 240 {
+            width = 3
+        }
+        if code >= 192 && code < 224 {
+            width = 2
+        }
+        const letter = (code >= 97 && code <= 122) || (code >= 65 && code <= 90)
+        if letter || digitByte(code) || code == 45 || code == 95 || code == 46 {
+            out = out + bootkit.Slice(name, index, index + 1)
+        } else {
+            out = out + "_"
+        }
+        index += width
+    }
+    if out == "" return "unknown"
+    out
+}
+
+// Writes a record as the indented JSON the dump directory always held.
+fn coreRecordJSON(record CoreRecord) String {
+    var out = "{\n  \"pid\": " + format.I64(record.PID) + ",\n  \"uid\": " +
+        format.I64(record.UID) +
+        ",\n  \"signal\": " + format.I64(record.Signal) + ",\n  \"time\": " +
+        jsonText(utcText(record.Time)) + ",\n  \"comm\": " + jsonText(record.Comm) +
+        ",\n  \"exe\": " +
+        jsonText(record.Exe) + ",\n  \"cmdline\": "
+    if record.Cmdline.Len() == 0 {
+        out = out + "null"
+    } else {
+        out = out + "[\n"
+        var index = 0
+        while index < record.Cmdline.Len() {
+            out = out + "    " + jsonText(record.Cmdline.At(index))
+            if index + 1 < record.Cmdline.Len() {
+                out = out + ","
+            }
+            out = out + "\n"
+            index += 1
+        }
+        out = out + "  ]"
+    }
+    if record.Core != "" {
+        out = out + ",\n  \"core\": " + jsonText(record.Core)
+    }
+    out = out + ",\n  \"core_bytes\": " + format.U64(record.CoreBytes)
+    if record.Truncated {
+        out = out + ",\n  \"truncated\": true"
+    }
+    if record.Skipped != "" {
+        out = out + ",\n  \"skipped\": " + jsonText(record.Skipped)
+    }
+    out + "\n}\n"
+}
+
+// Fills in what `/proc` still tells about the program.
+fn describeCore(root String, &record CoreRecord) void {
+    const directory = root + "/" + format.I64(record.PID)
+    const comm = procText(directory + "/comm", 256)
+    match comm {
+        Some(found): {
+            record.Comm = bootkit.Trim(found)
+        }
+        None: {}
+    }
+    const exe = linux.ReadLink(directory + "/exe")
+    match exe {
+        Ok(path): {
+            record.Exe = path
+        }
+        Err(error): {}
+    }
+    const line = procText(directory + "/cmdline", 131072)
+    match line {
+        Some(found): {
+            const size = text.ByteLen(found)
+            var start u64 = 0
+            var index u64 = 0
+            while index <= size {
+                if index == size || bootkit.ByteAt(found, index) == 0 {
+                    if index > start {
+                        record.Cmdline.Append(bootkit.Slice(found, start, index))
+                    }
+                    start = index + 1
+                }
+                index += 1
+            }
+        }
+        None: {}
+    }
+    if record.Comm == "" {
+        record.Comm = "unknown"
+    }
+}
+
+// The dumps already kept, oldest first, column by column.
+struct coreEntries {
+    bases bootkit.Names
+    times bootkit.Names
+    exes bootkit.Names
+    cores bootkit.Names
+    sizes bootkit.Names
+}
+
+fn jsonField(&fields json.Object, name String) String {
+    const value = fields.Take(name)
+    match value {
+        None: ""
+        Some(found): match found {
+            Text(held): text.Copy(held)
+            _: ""
+        }
+    }
+}
+
+fn readCoreEntries(directory String) coreEntries {
+    var entries = coreEntries {
+        bases = bootkit.NoNames()
+        times = bootkit.NoNames()
+        exes = bootkit.NoNames()
+        cores = bootkit.NoNames()
+        sizes = bootkit.NoNames()
+    }
+    const names = bootkit.ChildNames(directory).Sorted()
+    var index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        if !text.EndsWith(name, ".json") continue
+        const content = fs.ReadTextSync(directory + "/" + name, 4194304) else {
+            continue
+        }
+        const parsed = json.Parse(content) else {
+            continue
+        }
+        match parsed {
+            Object(found): {
+                var fields = found
+                const base = bootkit.Slice(name, 0, text.ByteLen(name) - 5)
+                const stamp = utcSeconds(jsonField(&fields, "time"))
+                var size u64 = 0
+                const measured = fs.Size(directory + "/" + base + ".core.gz")
+                match measured {
+                    Ok(found): {
+                        size = found
+                    }
+                    Err(error): {}
+                }
+                var place = 0
+                while place < entries.times.Len() && numberOf(entries.times.At(place)) <= stamp {
+                    place += 1
+                }
+                entries.exes = inserted(entries.exes, place, jsonField(&fields, "exe"))
+                entries.cores = inserted(entries.cores, place, jsonField(&fields, "core"))
+                entries.bases = inserted(entries.bases, place, base)
+                entries.times = inserted(entries.times, place, format.I64(stamp))
+                entries.sizes = inserted(entries.sizes, place, format.U64(size))
+            }
+            _: {}
+        }
+    }
+    entries
+}
+
+// Returns a list with one more entry at a place.
+fn inserted(names bootkit.Names, place i32, value String) bootkit.Names {
+    var out = bootkit.NoNames()
+    var index = 0
+    while index < names.Len() {
+        if index == place {
+            out.Append(text.Copy(value))
+        }
+        out.Append(text.Copy(names.At(index)))
+        index += 1
+    }
+    if place >= names.Len() {
+        out.Append(text.Copy(value))
+    }
+    out
+}
+
+// Reports whether the same program has left three dumps within ten
+// minutes of this one, which makes one more of little use.
+fn repeatedCore(directory String, record CoreRecord) bool {
+    const entries = readCoreEntries(directory)
+    var count = 0
+    var index = 0
+    while index < entries.bases.Len() {
+        const same = entries.exes.At(index) == record.Exe && entries.cores.At(index) != ""
+        if same && record.Time - numberOf(entries.times.At(index)) < 600 {
+            count += 1
+        }
+        index += 1
+    }
+    count >= 3
+}
+
+fn lowOnSpace(directory String, hundredths u64) bool {
+    const space = linux.SpaceOf(directory) else {
+        return false
+    }
+    if space.Total == 0 return false
+    space.Free / 1024 * 100 < space.Total / 1024 * hundredths
+}
+
+// Drops the oldest dumps while there are more than twenty or they take
+// more than two gibibytes, and the half-written files left for an hour.
+fn pruneCores(directory String) void {
+    const entries = readCoreEntries(directory)
+    var total u64 = 0
+    var index = 0
+    while index < entries.bases.Len() {
+        total += unsignedOf(entries.sizes.At(index))
+        index += 1
+    }
+    var left = entries.bases.Len()
+    var oldest = 0
+    while left > 0 && (left > 20 || total > 2147483648) {
+        const base = directory + "/" + entries.bases.At(oldest)
+        // A file that cannot be removed is tried again at the next dump.
+        discard fs.RemoveFile(base + ".core.gz")
+        // As above.
+        discard fs.RemoveFile(base + ".json")
+        total -= unsignedOf(entries.sizes.At(oldest))
+        oldest += 1
+        left -= 1
+    }
+    const names = bootkit.ChildNames(directory)
+    const now = time.Now().Unix()
+    index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        if !text.EndsWith(name, ".part") continue
+        const modified = fs.Modified(directory + "/" + name) else {
+            continue
+        }
+        if now > modified + 3600 {
+            // As above.
+            discard fs.RemoveFile(directory + "/" + name)
+        }
+    }
+}
+
+fn announceCore(path String, record CoreRecord) void {
+    const device = linux.OpenToWrite(path) else {
+        return
+    }
+    var what = text.Copy(record.Core)
+    if what == "" {
+        what = "no dump: " + record.Skipped
+    }
+    const line = "<3>sinit coredump: " + record.Comm + "[" + format.I64(record.PID) + "] uid " +
+        format.I64(record.UID) + " killed by signal " + format.I64(record.Signal) + ", " + what +
+        "\n"
+    // The line is a courtesy to whoever reads the kernel log.
+    discard linux.WriteSome(device, bytes.FromText(line))
+    linux.CloseDescriptor(device)
+}
+
+// Names an error of the kernel by its number, for the ones a full or
+// read-only disk gives.
+fn errorName(code i32) String {
+    if code == 13 return "permission denied"
+    if code == 28 return "no space left on device"
+    if code == 30 return "read-only file system"
+    if code == 5 return "input/output error"
+    if code == 2 return "no such file or directory"
+    "errno " + format.I32(code)
+}
+
+// Where the dumps go and what tells about the program that left one.
+struct CoreConfig {
+    // Names the directory the dumps are kept in.
+    Directory String
+    // Names the `/proc` directory to read about the program.
+    Proc String
+    // Names the kernel log device the dump is announced on.
+    Kmsg String
+    // Holds the most bytes kept of one program's memory.
+    MaxCore u64
+    // Holds the share of the disk, in hundredths, that must stay free for
+    // a dump to be kept.
+    MinFree u64
+}
+
+// Returns the configuration of a Sinty system.
+fn DefaultCoreConfig() CoreConfig {
+    CoreConfig {
+        Directory = "/var/lib/sinty/coredump"
+        Proc = "/proc"
+        Kmsg = "/dev/kmsg"
+        MaxCore = 1073741824
+        MinFree = 10
+    }
+}
+
+// Keeps the memory of a program the kernel ended, read from a descriptor,
+// with a record of what it was. The arguments are what the kernel passes:
+// process id, signal, time and user id.
+fn SaveCore(config CoreConfig, arguments bootkit.Names, source i32) Result<void, String> {
+    linux.IdlePriority()
+    if arguments.Len() < 4 return .Err("coredump: want pid, signal, time and uid")
+    var numbers = bootkit.NoNames()
+    var problem = ""
+    var index = 0
+    while index < 4 {
+        const word = arguments.At(index)
+        index += 1
+        const parsed = parse.I64(word)
+        match parsed {
+            Ok(value): numbers.Append(format.I64(value))
+            Err(error): {
+                var name = "strconv.Atoi"
+                if index == 3 {
+                    name = "strconv.ParseInt"
+                }
+                if problem != "" {
+                    problem = problem + "\n"
+                }
+                problem = problem + name + ": parsing " + quote(word) + ": invalid syntax"
+                numbers.Append("0")
+            }
+        }
+    }
+    if problem != "" return .Err("coredump: bad arguments: " + problem)
+    var record = CoreRecord {
+        PID = numberOf(numbers.At(0))
+        UID = numberOf(numbers.At(3))
+        Signal = numberOf(numbers.At(1))
+        Time = numberOf(numbers.At(2))
+        Comm = ""
+        Exe = ""
+        Cmdline = bootkit.NoNames()
+        Core = ""
+        CoreBytes = 0
+        Truncated = false
+        Skipped = ""
+    }
+    describeCore(config.Proc, &record)
+    const made = !bootkit.PathExists(config.Directory)
+    if !makeDirectories(config.Directory) {
+        return .Err("mkdir " + config.Directory + ": cannot create the directory")
+    }
+    if made {
+        // A directory open to more users than meant still keeps the dump.
+        discard linux.ChangeMode(config.Directory, 448)
+    }
+    var stamp = ""
+    const written = utcText(record.Time)
+    const size = text.ByteLen(written)
+    var at u64 = 0
+    while at < size {
+        const code = bootkit.ByteAt(written, at)
+        if code != 45 && code != 58 {
+            stamp = stamp + bootkit.Slice(written, at, at + 1)
+        }
+        at += 1
+    }
+    const base = stamp + "-" + safeName(record.Comm) + "-" + format.I64(record.PID)
+    if repeatedCore(config.Directory, record) {
+        record.Skipped = "crash loop"
+    }
+    if record.Skipped == "" && lowOnSpace(config.Directory, config.MinFree) {
+        record.Skipped = "low disk space"
+    }
+    if record.Skipped == "" {
+        var copied u64 = 0
+        var truncated i32 = 0
+        const target = config.Directory + "/" + base + ".core.gz"
+        const code = gzipSaveNative(source, target, config.MaxCore, &copied, &truncated)
+        if code != 0 {
+            record.Skipped = "write " + target + ".part: " + errorName(code)
+        } else {
+            record.Core = base + ".core.gz"
+            record.CoreBytes = copied
+            record.Truncated = truncated != 0
+        }
+    }
+    drainNative(source)
+    const path = config.Directory + "/" + base + ".json"
+    const part = linux.OpenToReplace(path + ".part") else error {
+        return .Err("open " + path + ".part: " + errnoText(error))
+    }
+    // The record holds what the program was run with: only root reads it.
+    discard linux.ChangeDescriptorMode(part, 384)
+    const content = coreRecordJSON(record)
+    const put = linux.WriteSome(part, bytes.FromText(content))
+    linux.CloseDescriptor(part)
+    match put {
+        Ok(count): {
+            if count != text.ByteLen(content) return .Err("write " + path + ".part: short write")
+        }
+        Err(error): {
+            return .Err("write " + path + ".part: " + errnoText(error))
+        }
+    }
+    fs.Replace(path + ".part", path) else {
+        return .Err("rename " + path + ".part " + path + ": cannot replace the file")
+    }
+    pruneCores(config.Directory)
+    announceCore(config.Kmsg, record)
+    .Ok
+}

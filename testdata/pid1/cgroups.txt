@@ -1,0 +1,10 @@
+
+/
+/init.scope
+/system.slice/x.service
+/system.slice
+/user.slice/user-1001.slice/session-2.scope
+/user.slice/user-1001.slice/session-2.scope/sub
+/user.slice/session-x.scope.d/app.scope
+/user.slice/app.scope
+/session-1.scope

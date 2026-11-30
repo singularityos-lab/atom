@@ -1,0 +1,77 @@
+package sinty.atom
+
+import bootkit
+import std.format
+import std.fs
+import std.text
+
+fn commandLines(key String, lines bootkit.Names) String {
+    var out = ""
+    var index = 0
+    while index < lines.Len() {
+        const command = ParseExecCommand(lines.At(index)) else {
+            panic("a checked command no longer parses")
+        }
+        out += key + ": " + quotedList(command.Argv) + " ignore=" +
+            format.Bool(command.IgnoreFailure) + " argv0=" + format.Bool(command.Argv0Override) +
+            " full=" + format.Bool(command.FullPrivileges) + " elevated=" +
+            format.Bool(command.Elevated) + " noenv=" + format.Bool(command.NoEnvExpand) +
+            " path=" + command.Path() + "\n"
+        index += 1
+    }
+    out
+}
+
+fn configLines(config ServiceConfig) String {
+    "kind=" + config.Kind + " restart=" + config.Restart + " remain=" +
+        format.Bool(config.RemainAfterExit) + " notify=" + config.NotifyAccess + "\nconditions=" +
+        quotedList(config.ConditionPathExists) + " env=" + quotedList(config.Environment) +
+        " envfiles=" + quotedList(config.EnvironmentFiles) + "\n" +
+        commandLines("startpre", config.ExecStartPre) + commandLines("start", config.ExecStart) +
+        commandLines("startpost", config.ExecStartPost) + commandLines("stop", config.ExecStop) +
+        commandLines("stoppost", config.ExecStopPost) + "workdir=" + config.WorkingDir +
+        " pidfile=" + config.PIDFile + " bus=" + config.BusName + " user=" + config.User +
+        " group=" + config.Group + " runtime=" + quotedList(config.RuntimeDirectory) + " state=" +
+        quotedList(config.StateDirectory) + " dir=" + config.RuntimeDir + "\nrestartsec=" +
+        format.I64(config.RestartSec) + " interval=" + format.I64(config.StartLimitInterval) +
+        " burst=" + format.I64(config.StartLimitBurst) + " watchdog=" +
+        format.I64(config.WatchdogSec) + " timeout=" + format.I64(config.TimeoutStartSec) +
+        "\nsched set=" + format.Bool(config.Sched.Set()) + " nice=" +
+        format.Bool(config.Sched.HasNice) + "/" + format.I64(config.Sched.Nice) + " policy=" +
+        format.I64(config.Sched.Policy) + " priority=" + format.I64(config.Sched.Priority) +
+        " ioclass=" + format.I64(config.Sched.IOClass) + " ioprio=" +
+        format.I64(config.Sched.IOPriority) + "\nslice=" + config.Slice + " memmax=" +
+        config.Limits.MemoryMax + " memhigh=" + config.Limits.MemoryHigh + " quota=" +
+        format.I64(config.Limits.CPUQuotaPercent) + " cpuw=" + format.I64(config.Limits.CPUWeight) +
+        " tasks=" + config.Limits.TasksMax + " iow=" + format.I64(config.Limits.IOWeight) + "\n"
+}
+
+fn servicesOf(directory String) String {
+    const names = bootkit.ChildNames(directory).Sorted()
+    var out = ""
+    var index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        if !text.EndsWith(name, ".service") continue
+        out += "== " + name + "\n"
+        const config = ServiceConfigOf(parsed(directory + "/" + name))
+        match config {
+            Err(reason): {
+                out += "error: " + reason + "\n"
+            }
+            Ok(found): {
+                out += configLines(found)
+            }
+        }
+    }
+    out
+}
+
+test "service configuration and its refusals match the reference" {
+    const wanted = fs.ReadTextSync("testdata/units/out/services.txt", 4194304) else {
+        panic("no reference")
+    }
+    const out = servicesOf("testdata/units/corpus") + servicesOf("testdata/units/services")
+    expect(out == wanted)
+}

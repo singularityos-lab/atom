@@ -1,0 +1,11 @@
+6,1234,5678901,-;hello world
+3,1,0,-;boot|NL| SUBSYSTEM=x
+14,99,123456789012,c;late message with ; semicolon and , comma
+nosemicolon
+6,12;too few
+x,1,2,-;bad priority
+6,1,y,-;bad time
+6,1,999999,-;
+0,0,1000000,-,caller=T1;one second
+6,7,59999999,-;trailing|NL|
+191,5,100000123456,-;wide

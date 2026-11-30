@@ -1,0 +1,171 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.fs
+import std.parse
+import std.text
+
+// Returns the places something is mounted at, as the kernel lists them.
+fn mountedTargets(table String) bootkit.Names {
+    var out = bootkit.NoNames()
+    const content = fs.ReadTextSync(table, 1048576) else {
+        return out
+    }
+    const lines = textLines(content)
+    var index = 0
+    while index < lines.Len() {
+        var fields = bootkit.NoNames()
+        appendFields(&fields, lines.At(index))
+        if fields.Len() >= 2 {
+            out.Append(text.Copy(fields.At(1)))
+        }
+        index += 1
+    }
+    out
+}
+
+// Creates a directory with its parents and gives a new one its mode.
+fn makeMountPoint(path String, mode u32) bool {
+    if bootkit.PathExists(path) return true
+    if !makeDirectories(path) return false
+    discard linux.ChangeMode(path, mode)
+    true
+}
+
+fn quietMountError(error linux.Error) bool {
+    match error {
+        NoDevice: true
+        NotFound: true
+        Busy: true
+        Permission: true
+        Exists: false
+        Invalid: false
+        NoMedium: false
+        Other(code): false
+    }
+}
+
+// Mounts /proc when it is not there yet, so the command line and the
+// mount table can be read.
+fn MountProc(&log BootLog) void {
+    if bootkit.PathExists("/proc/self") return
+    if !makeMountPoint("/proc", 365) {
+        log.Line("mkdir /proc: cannot create the directory")
+        return
+    }
+    const flags = linux.NoSetUser() | linux.NoExecute() | linux.NoDevices()
+    const mounted = linux.Mount("proc", "/proc", "proc", flags, "")
+    match mounted {
+        Ok: {}
+        Err(error): {
+            const busy = match error {
+                Busy: true
+                NotFound: false
+                Permission: false
+                Exists: false
+                Invalid: false
+                NoDevice: false
+                NoMedium: false
+                Other(code): false
+            }
+            if !busy {
+                log.Line("mount /proc: " + errnoText(error))
+            }
+        }
+    }
+}
+
+// Mounts one kernel file system unless something is mounted there. An
+// optional one that the kernel lacks is not worth a line.
+fn ensureMount(
+    &log BootLog,
+    mounted bootkit.Names,
+    source String,
+    target String,
+    kind String,
+    flags u64,
+    data String,
+    mode u32,
+    optional bool
+) void {
+    if mounted.Contains(target) return
+    if !makeMountPoint(target, mode) {
+        if !optional {
+            log.Line("mount " + target + ": mkdir: cannot create the directory")
+        }
+        return
+    }
+    const done = linux.Mount(source, target, kind, flags, data)
+    match done {
+        Ok: {}
+        Err(error): {
+            if !(optional && quietMountError(error)) {
+                log.Line("mount " + target + " (" + kind + "): " + errnoText(error))
+            }
+        }
+    }
+}
+
+// Lists the kernel file systems the init makes sure are mounted, one a
+// line: source, target, type, flags, options (`-` for none), mode in octal
+// and whether the kernel may lack it. The order matters: a directory comes
+// before what is mounted inside it.
+fn apiMountTable() String {
+    "proc /proc proc 14 - 555 false\n" + "sysfs /sys sysfs 14 - 555 false\n" +
+        "devtmpfs /dev devtmpfs 16777218 mode=755 755 false\n" +
+        "tmpfs /run tmpfs 6 mode=755 755 false\n" +
+        "cgroup2 /sys/fs/cgroup cgroup2 14 - 555 false\n" +
+        "devpts /dev/pts devpts 10 mode=620,ptmxmode=666 755 false\n" +
+        "tmpfs /dev/shm tmpfs 6 mode=1777 1777 false\n" +
+        "tmpfs /tmp tmpfs 6 mode=1777 1777 false\n" +
+        "mqueue /dev/mqueue mqueue 14 - 755 true\n" +
+        "hugetlbfs /dev/hugepages hugetlbfs 6 - 755 true\n" +
+        "securityfs /sys/kernel/security securityfs 14 - 755 true\n" +
+        "debugfs /sys/kernel/debug debugfs 14 - 700 true\n" +
+        "tracefs /sys/kernel/tracing tracefs 14 - 700 true\n" +
+        "configfs /sys/kernel/config configfs 14 - 755 true\n" +
+        "pstore /sys/fs/pstore pstore 14 - 755 true\n" +
+        "bpf /sys/fs/bpf bpf 14 mode=700 700 true\n" +
+        "fusectl /sys/fs/fuse/connections fusectl 14 - 755 true\n"
+}
+
+// Mounts the kernel file systems that are not mounted yet. A failure is
+// worth a line, never the boot.
+fn MountAPIFilesystems(&log BootLog) void {
+    const mounted = mountedTargets("/proc/mounts")
+    const wanted = textLines(apiMountTable())
+    var index = 0
+    while index < wanted.Len() {
+        var fields = bootkit.NoNames()
+        appendFields(&fields, wanted.At(index))
+        index += 1
+        if fields.Len() != 7 continue
+        const flags = parse.U64(fields.At(3)) else {
+            continue
+        }
+        var mode u32 = 493
+        const permissions = octalNumber(fields.At(5))
+        match permissions {
+            Some(found): {
+                mode = found
+            }
+            None: {}
+        }
+        var data = ""
+        if fields.At(4) != "-" {
+            data = text.Copy(fields.At(4))
+        }
+        ensureMount(
+            &log,
+            mounted,
+            fields.At(0),
+            fields.At(1),
+            fields.At(2),
+            flags,
+            data,
+            mode,
+            fields.At(6) == "true"
+        )
+    }
+}

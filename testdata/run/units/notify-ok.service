@@ -1,0 +1,4 @@
+[Service]
+Type=notify
+ExecStart=/bin/sh -c 'echo $NOTIFY_SOCKET | sed s,.*/atom/,atom/, >> %t/%p.log; python3 -c "import os,socket,time;s=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM);time.sleep(0.2);s.sendto(b\"STATUS=x\\nREADY=1\",os.environ[\"NOTIFY_SOCKET\"]);time.sleep(3)"'
+ExecStartPost=/bin/sh -c 'echo post >> %t/%p.log'

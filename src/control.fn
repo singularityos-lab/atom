@@ -1,0 +1,598 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.bytes
+import std.format
+import std.fs
+import std.json
+import std.text
+
+// Where the control socket of the manager lives.
+fn DefaultControlSocket() String {
+    "/run/atom/control.sock"
+}
+
+// The largest request or answer the control socket carries, in bytes.
+fn maxFrame() u64 {
+    8388608
+}
+
+// Writes a text as a JSON string, escaped the way the control protocol
+// always escaped it: `<`, `>` and `&` as `\u00..` and the two Unicode line
+// separators too.
+fn jsonText(value String) String {
+    const digits = "0123456789abcdef"
+    const size = text.ByteLen(value)
+    var out = "\""
+    var start u64 = 0
+    var index u64 = 0
+    while index < size {
+        const code = bootkit.ByteAt(value, index)
+        var escape = ""
+        var width u64 = 1
+        if code == 34 {
+            escape = "\\\""
+        }
+        if code == 92 {
+            escape = "\\\\"
+        }
+        if code == 10 {
+            escape = "\\n"
+        }
+        if code == 13 {
+            escape = "\\r"
+        }
+        if code == 9 {
+            escape = "\\t"
+        }
+        if code == 60 || code == 62 || code == 38 || (code < 32 && escape == "") {
+            escape = "\\u00" + bootkit.Slice(digits, code >> 4, (code >> 4) + 1) +
+                bootkit.Slice(digits, code & 15, (code & 15) + 1)
+        }
+        if code == 226 && index + 2 < size && bootkit.ByteAt(value, index + 1) == 128 {
+            const last = bootkit.ByteAt(value, index + 2)
+            if last == 168 {
+                escape = "\\u2028"
+                width = 3
+            }
+            if last == 169 {
+                escape = "\\u2029"
+                width = 3
+            }
+        }
+        if escape != "" {
+            out += bootkit.Slice(value, start, index) + escape
+            start = index + width
+        }
+        index += width
+    }
+    out + bootkit.Slice(value, start, size) + "\""
+}
+
+// Builds the answer that reports an error.
+fn errorReply(problem String) String {
+    "{\"ok\":false,\"error\":" + jsonText(problem) + "}"
+}
+
+// Builds the answer that reports success, with the state of a unit when
+// there is one to tell.
+fn stateReply(state String) String {
+    if state == "" return "{\"ok\":true}"
+    "{\"ok\":true,\"state\":" + jsonText(state) + "}"
+}
+
+fn unitsReply(manager Manager) String {
+    const count = manager.UnitCount()
+    if count == 0 return "{\"ok\":true}"
+    var out = "{\"ok\":true,\"units\":["
+    var index = 0
+    while index < count {
+        const unit = manager.UnitAt(index)
+        if index > 0 {
+            out += ","
+        }
+        out += "{\"name\":" + jsonText(unit.Name) + ",\"kind\":" + jsonText(unit.Kind) +
+            ",\"state\":" + jsonText(unit.State) + "}"
+        index += 1
+    }
+    out + "]}"
+}
+
+fn linesReply(tail String) String {
+    if tail == "" return "{\"ok\":true}"
+    var out = "{\"ok\":true,\"lines\":["
+    const lines = textLines(tail)
+    var index = 0
+    while index < lines.Len() {
+        if index > 0 {
+            out += ","
+        }
+        out += jsonText(lines.At(index))
+        index += 1
+    }
+    out + "]}"
+}
+
+// Sends one frame: the length as four bytes, the largest first, then the
+// text. Reports whether all of it was taken.
+fn writeFrame(descriptor i32, content String) bool {
+    // A peer that does not read must not hold the manager up.
+    discard linux.DoNotWait(descriptor)
+    sendFrame(descriptor, content)
+}
+
+// Writes one frame to a descriptor as it is: waiting when the descriptor
+// waits, giving up when it does not and the peer does not read.
+fn sendFrame(descriptor i32, content String) bool {
+    const size = text.ByteLen(content)
+    if size > maxFrame() return false
+    const opened = bytes.NewBuilder(size + 4) else {
+        return false
+    }
+    var builder = opened
+    discard builder.WriteByte((size >> 24) & 255)
+    discard builder.WriteByte((size >> 16) & 255)
+    discard builder.WriteByte((size >> 8) & 255)
+    discard builder.WriteByte(size & 255)
+    discard builder.Write(bytes.FromText(content))
+    const frame = builder.Finish() else {
+        return false
+    }
+    var sent u64 = 0
+    while sent < size + 4 {
+        const rest = frame.Slice(sent, size + 4) else {
+            return false
+        }
+        const written = linux.WriteSome(descriptor, rest) else {
+            return false
+        }
+        if written == 0 return false
+        sent += written
+    }
+    true
+}
+
+// What one request on the control socket asks for.
+struct controlRequest {
+    command String
+    unit String
+    valid bool
+    // Hold where in the request the fields kept so far were written, so
+    // that the last of two spellings of a name wins.
+    commandAt i64
+    unitAt i64
+}
+
+// Reads a request. Field names match whatever their case; a field that is
+// not text makes the request invalid, but for `null`, which leaves it
+// empty.
+fn parseRequest(body String) controlRequest {
+    var request = controlRequest {
+        command = ""
+        unit = ""
+        valid = false
+        commandAt = -1
+        unitAt = -1
+    }
+    const parsed = json.Parse(body) else {
+        return request
+    }
+    match parsed {
+        Object(found): {
+            var fields = found
+            request.valid = true
+            var more = true
+            while more {
+                const key = fields.FirstKey()
+                match key {
+                    None: {
+                        more = false
+                    }
+                    Some(name): takeField(&fields, &request, name, body)
+                }
+            }
+            request
+        }
+        _: request
+    }
+}
+
+fn positionOf(body String, name String) i64 {
+    const found = text.Find(body, "\"" + name + "\"")
+    match found {
+        None: 0
+        Some(index): signed(index)
+    }
+}
+
+fn takeField(&fields json.Object, &request controlRequest, name String, body String) void {
+    const value = fields.Take(name)
+    const known = lowerASCII(name)
+    if known != "cmd" && known != "unit" return
+    var content = ""
+    match value {
+        None: {
+            return
+        }
+        Some(found): match found {
+            Text(held): {
+                content = held
+            }
+            Null: {
+                return
+            }
+            _: {
+                request.valid = false
+                return
+            }
+        }
+    }
+    const at = positionOf(body, name)
+    if known == "cmd" {
+        if at >= request.commandAt {
+            request.command = content
+            request.commandAt = at
+        }
+        return
+    }
+    if at >= request.unitAt {
+        request.unit = content
+        request.unitAt = at
+    }
+}
+
+// Serves the control socket: requests to list, query, start and stop
+// units, and to shut the machine down.
+//
+// It owns no thread: whoever drives the manager hands it the descriptors
+// that are ready and the requests that are over.
+struct Control {
+    listener i32
+    sdbListener i32
+    kinds table
+    stages table
+    bodies table
+    peers table
+    deadlines table
+    asks table
+    // Holds the user the manager runs as; that user and root may change
+    // things.
+    SelfUser u32
+    // Tells that shutdown requests are honoured although the manager is
+    // not process 1.
+    Forced bool
+    // Holds what the session socket needs to know; see `SDBConfig`.
+    Sdb SDBConfig
+}
+
+// Creates a control server that listens nowhere yet.
+fn NewControl() Control {
+    Control {
+        listener = -1
+        sdbListener = -1
+        kinds = noTable()
+        stages = noTable()
+        bodies = noTable()
+        peers = noTable()
+        deadlines = noTable()
+        asks = noTable()
+        SelfUser = linux.User()
+        Forced = false
+        Sdb = DefaultSDBConfig()
+    }
+}
+
+methods Control {
+    // Starts to listen on a socket path, in place of whatever was there.
+    fn Listen(&self, &manager Manager, path String) Result<void, String> {
+        const slash = lastIndex(path, 47)
+        if slash > 0 {
+            const at = u64.From(slash) else {
+                return .Err("bad path")
+            }
+            if !makeDirectories(bootkit.Slice(path, 0, at)) {
+                return .Err("mkdir " + bootkit.Slice(path, 0, at) + ": cannot create the directory")
+            }
+        }
+        discard fs.RemoveFile(path)
+        const opened = linux.ListenLocal(path) else error {
+            return .Err("listen unix " + path + ": bind: " + errnoText(error))
+        }
+        self.listener = opened
+        manager.Engine.Watch(opened, "control")
+        .Ok
+    }
+
+    // Stops listening and drops every connection.
+    fn Close(&self, &manager Manager) void {
+        while self.stages.size() > 0 {
+            self.hangUp(&manager, descriptorOf(self.stages.keys.At(0)))
+        }
+        if self.listener >= 0 {
+            manager.Engine.Forget(self.listener)
+            linux.CloseDescriptor(self.listener)
+            self.listener = -1
+        }
+        if self.sdbListener >= 0 {
+            manager.Engine.Forget(self.sdbListener)
+            linux.CloseDescriptor(self.sdbListener)
+            self.sdbListener = -1
+        }
+    }
+
+    fn hangUp(&self, &manager Manager, descriptor i32) void {
+        const key = format.I32(descriptor)
+        manager.Engine.Forget(descriptor)
+        linux.CloseDescriptor(descriptor)
+        self.stages.forget(key)
+        self.kinds.forget(key)
+        self.bodies.forget(key)
+        self.peers.forget(key)
+        self.deadlines.forget(key)
+    }
+
+    fn answer(&self, &manager Manager, descriptor i32, reply String) void {
+        discard writeFrame(descriptor, reply)
+        self.hangUp(&manager, descriptor)
+    }
+
+    fn accept(&self, &manager Manager, listener i32, kind String) void {
+        var patience i64 = 10000000000
+        if kind == "sdb" {
+            patience = 70000000000
+        }
+        var more = true
+        while more {
+            const accepted = linux.Accept(listener)
+            match accepted {
+                Err(error): {
+                    more = false
+                }
+                Ok(found): {
+                    const key = format.I32(found.Descriptor)
+                    var peer = "unknown"
+                    if found.Peer.Known {
+                        peer = format.U32(found.Peer.User) + " " + format.I32(found.Peer.Process)
+                    }
+                    self.kinds.set(key, kind)
+                    self.stages.set(key, "head")
+                    self.bodies.set(key, "")
+                    self.peers.set(key, peer)
+                    self.deadlines.set(key, format.I64(clock() + patience))
+                    manager.Engine.Watch(found.Descriptor, "control-conn")
+                }
+            }
+        }
+    }
+
+    fn authorized(self, descriptor i32) bool {
+        const peer = firstWord(self.peers.get(format.I32(descriptor)))
+        peer == "0" || peer == format.U32(self.SelfUser)
+    }
+
+    // Reads the four bytes that give the length of a request.
+    fn readHead(&self, &manager Manager, descriptor i32) void {
+        const head = linux.ReadSome(descriptor, 4) else {
+            self.hangUp(&manager, descriptor)
+            return
+        }
+        var length u64 = 0
+        var index u64 = 0
+        while index < 4 {
+            const part = head.At(index) else {
+                self.hangUp(&manager, descriptor)
+                return
+            }
+            length = length * 256 + part
+            index += 1
+        }
+        if length > maxFrame() {
+            self.hangUp(&manager, descriptor)
+            return
+        }
+        self.stages.set(format.I32(descriptor), "body " + format.U64(length))
+        if length == 0 {
+            self.hangUp(&manager, descriptor)
+        }
+    }
+
+    fn readBody(&self, &manager Manager, descriptor i32) void {
+        const key = format.I32(descriptor)
+        const wanted = u64.From(numberOf(afterFirstWord(self.stages.get(key)))) else {
+            self.hangUp(&manager, descriptor)
+            return
+        }
+        const held = self.bodies.get(key)
+        const chunk = linux.ReadSome(descriptor, wanted - text.ByteLen(held)) else {
+            self.hangUp(&manager, descriptor)
+            return
+        }
+        const piece = lossyText(chunk)
+        if piece == "" {
+            self.hangUp(&manager, descriptor)
+            return
+        }
+        const body = held + piece
+        if text.ByteLen(body) < wanted {
+            self.bodies.set(key, body)
+            return
+        }
+        manager.Engine.Forget(descriptor)
+        self.stages.set(key, "asked")
+        const request = parseRequest(body)
+        if !request.valid {
+            self.hangUp(&manager, descriptor)
+            return
+        }
+        if self.kinds.get(key) == "sdb" {
+            self.dispatchSDB(&manager, descriptor, request)
+            return
+        }
+        self.dispatch(&manager, descriptor, request)
+    }
+
+    fn dispatch(&self, &manager Manager, descriptor i32, request controlRequest) void {
+        const command = text.Copy(request.command)
+        const unit = text.Copy(request.unit)
+        if command == "list-units" {
+            const reply = unitsReply(manager)
+            self.answer(&manager, descriptor, reply)
+            return
+        }
+        if command == "status" {
+            if unit == "" {
+                self.answer(&manager, descriptor, errorReply("status: unit required"))
+                return
+            }
+            const reply = stateReply(manager.State(unit))
+            self.answer(&manager, descriptor, reply)
+            return
+        }
+        const changing = oneOf(
+            command,
+            "logs start stop restart daemon-reload boot-confirm reboot poweroff halt"
+        )
+        if !changing {
+            self.answer(&manager, descriptor, errorReply("unknown command: " + command))
+            return
+        }
+        if !self.authorized(descriptor) {
+            self.answer(&manager, descriptor, errorReply("permission denied"))
+            return
+        }
+        if command == "logs" {
+            if unit == "" {
+                self.answer(&manager, descriptor, errorReply("logs: unit required"))
+                return
+            }
+            const reply = linesReply(manager.UnitLogs(unit))
+            self.answer(&manager, descriptor, reply)
+            return
+        }
+        self.change(&manager, descriptor, command, unit)
+    }
+
+    fn change(&self, &manager Manager, descriptor i32, command String, unit String) void {
+        const key = format.I32(descriptor)
+        if command == "start" {
+            self.asks.set("ctl " + key, unit)
+            manager.StartUnit("ctl " + key, unit)
+            return
+        }
+        if command == "stop" {
+            self.asks.set("ctl " + key, unit)
+            manager.StopUnit("ctl " + key, unit)
+            return
+        }
+        if command == "restart" {
+            self.asks.set("ctl-again " + key, unit)
+            manager.StopUnit("ctl-again " + key, unit)
+            return
+        }
+        if command == "daemon-reload" || command == "boot-confirm" {
+            const reply = stateReply(manager.State(unit))
+            self.answer(&manager, descriptor, reply)
+            return
+        }
+        var number i32 = 15
+        if command == "reboot" {
+            number = 2
+        }
+        self.answer(&manager, descriptor, self.shutdownReply(number))
+    }
+
+    // Asks the manager itself to shut the machine down, by the signal that
+    // means so, and builds the answer.
+    fn shutdownReply(self, number i32) String {
+        const current = i32.From(linux.Process()) else {
+            return errorReply("cannot name this process")
+        }
+        if current != 1 && !self.Forced {
+            return errorReply("reboot/poweroff is only available to the init (pid 1)")
+        }
+        const sent = linux.Signal(current, number)
+        match sent {
+            Ok: stateReply("")
+            Err(error): errorReply(errnoText(error))
+        }
+    }
+
+    // Handles a descriptor of the control socket that has something to
+    // read. Returns whether the descriptor was one of them.
+    fn Ready(&self, &manager Manager, tag String, descriptor i32) bool {
+        if tag == "control" {
+            self.accept(&manager, self.listener, "atom")
+            return true
+        }
+        if tag == "sdb" {
+            self.accept(&manager, self.sdbListener, "sdb")
+            return true
+        }
+        if tag != "control-conn" return false
+        const stage = firstWord(self.stages.get(format.I32(descriptor)))
+        if stage == "head" {
+            self.readHead(&manager, descriptor)
+        }
+        if stage == "body" {
+            self.readBody(&manager, descriptor)
+        }
+        true
+    }
+
+    // Answers the request a finished operation belongs to. Returns whether
+    // the tag was one of this server.
+    fn Finished(&self, &manager Manager, tag String, problem String) bool {
+        if !self.asks.has(tag) return false
+        if text.StartsWith(tag, "sdb-") || text.StartsWith(tag, "six-") {
+            self.finishedSDB(&manager, tag, problem)
+            return true
+        }
+        const unit = self.asks.get(tag)
+        self.asks.forget(tag)
+        const key = afterFirstWord(tag)
+        if firstWord(tag) == "ctl-again" {
+            self.asks.set("ctl " + key, unit)
+            manager.StartUnit("ctl " + key, unit)
+            return true
+        }
+        if !self.stages.has(key) return true
+        if problem != "" {
+            self.answer(&manager, descriptorOf(key), errorReply(problem))
+        } else {
+            const reply = stateReply(manager.State(unit))
+            self.answer(&manager, descriptorOf(key), reply)
+        }
+        true
+    }
+
+    // Returns when the first connection has taken too long, on the clock
+    // that only moves forward, or zero when no connection is open.
+    fn NextDeadline(self) i64 {
+        var first i64 = 0
+        var index = 0
+        while index < self.deadlines.size() {
+            const at = numberOf(self.deadlines.values.At(index))
+            if first == 0 || at < first {
+                first = at
+            }
+            index += 1
+        }
+        first
+    }
+
+    // Drops the connections that took too long. The operations they asked
+    // for go on.
+    fn Expire(&self, &manager Manager) void {
+        const now = clock()
+        var index = 0
+        while index < self.deadlines.size() {
+            if numberOf(self.deadlines.values.At(index)) <= now {
+                self.hangUp(&manager, descriptorOf(self.deadlines.keys.At(index)))
+                index = 0
+            } else {
+                index += 1
+            }
+        }
+    }
+}

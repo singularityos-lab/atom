@@ -1,0 +1,4 @@
+[submodule "deps/sinty-initramfs"]
+	path = deps/sinty-initramfs
+	url = https://github.com/singularityos-lab/sinty-initramfs
+	branch = foundation

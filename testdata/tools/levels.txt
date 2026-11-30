@@ -1,0 +1,10 @@
+6,1234,5678901,-;hello
+4,1,2,-;warning
+3,1,2,-;error
+12,1,2,-;facility one warning
+x
+
+7
+15,x
+,5
+199,1;x

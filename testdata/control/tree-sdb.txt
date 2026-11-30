@@ -1,0 +1,4 @@
+F sdbd.service|[Service]\nExecStart=/bin/sleep 30\n
+F six-bridge.service|[Service]\nExecStart=/bin/sleep 30\n
+F six-bridge-cancel.service|[Service]\nType=oneshot\nExecStart=/bin/sh -c 'echo cancelled >> %t/cancel.log'\n
+F boot.target|[Unit]\nDescription=x\n

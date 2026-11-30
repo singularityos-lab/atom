@@ -1,0 +1,43 @@
+package sinty.atom
+
+import std.format
+import std.fs
+
+fn userLine(accounts Accounts, name String) String {
+    const user = accounts.UserNamed(name)
+    match user {
+        None: "user " + quote(name) + " missing\n"
+        Some(found): "user " + quote(name) + " uid=" + format.I64(found.User) + " gid=" +
+            format.I64(found.Group) + " groups=" + quotedList(found.Groups) + " ok=true\n"
+    }
+}
+
+fn groupLine(accounts Accounts, name String) String {
+    const group = accounts.GroupNamed(name)
+    match group {
+        None: "group " + quote(name) + " missing\n"
+        Some(found): "group " + quote(name) + " gid=" + format.I64(found) + "\n"
+    }
+}
+
+test "users and groups are looked up as the reference looks them up" {
+    const wanted = fs.ReadTextSync("testdata/units/out/identity.txt", 65536) else {
+        panic("no reference")
+    }
+    const accounts = Accounts {
+        Users = "testdata/units/etc/passwd"
+        Groups = "testdata/units/etc/group"
+    }
+    const out = userLine(accounts, "root") + userLine(accounts, "daemon") +
+        userLine(accounts, "alice") + userLine(accounts, "bob") + userLine(accounts, "short") +
+        userLine(accounts, "+nis") + userLine(accounts, "badid") + userLine(accounts, "spaced") +
+        userLine(accounts, "nogecos") + userLine(accounts, "dup") + userLine(accounts, "six") +
+        userLine(accounts, "nobody") + userLine(accounts, "") + userLine(accounts, "1000") +
+        groupLine(accounts, "root") + groupLine(accounts, "wheel") + groupLine(accounts, "audio") +
+        groupLine(accounts, "broken") + groupLine(accounts, "few") + groupLine(accounts, "neg") +
+        groupLine(accounts, "padded") + groupLine(accounts, "empty") +
+        groupLine(accounts, "again") + groupLine(accounts, "nogroup") + groupLine(accounts, "") +
+        groupLine(accounts, "10")
+    expect(out == wanted)
+    expect(SystemAccounts().Users == "/etc/passwd")
+}

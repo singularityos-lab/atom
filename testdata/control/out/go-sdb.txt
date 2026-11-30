@@ -1,0 +1,39 @@
+{"cmd":"sdb-status"} -> {"ok":true,"state":"inactive"}
+{"cmd":"sdb-enable"} -> {"ok":true,"state":"active"}
+!ls $S/sdb => enabled
+{"cmd":"sdb-status"} -> {"ok":true,"state":"active"}
+{"cmd":"sdb-enable"} -> {"ok":true,"state":"active"}
+{"cmd":"sdb-disable"} -> {"ok":true,"state":"inactive"}
+!ls $S/sdb => 
+{"cmd":"sdb-disable"} -> {"ok":true,"state":"inactive"}
+{"cmd":"six-status"} -> {"ok":true,"state":"off"}
+!touch $S/six/attempted $S/six/attempted.2 $S/six/keep => 
+{"cmd":"six-enable"} -> {"ok":true,"state":"on"}
+!ls $S/six => enabled keep
+{"cmd":"six-status"} -> {"ok":true,"state":"on"}
+!echo 40 > $S/six/progress => 
+{"cmd":"six-status"} -> {"ok":true,"state":"downloading:40"}
+!echo 100 > $S/six/progress; echo 1000 > $S/six/size; head -c 250 /dev/zero > $S/dl.tmp => 
+{"cmd":"six-status"} -> {"ok":true,"state":"downloading:25"}
+!rm $S/dl.tmp; printf 'target=next\ntrial=1\nattempts=3\n' > $S/efi/boot-state => 
+{"cmd":"six-status"} -> {"ok":true,"state":"waiting"}
+!printf kernel > $S/efi/kernelcache-next.efi; sha256sum $S/efi/kernelcache-next.efi | cut -d' ' -f1 > $S/six/staged => 
+{"cmd":"six-status"} -> {"ok":true,"state":"ready"}
+!printf 'target=next\ntrial=1\nattempts=0\n' > $S/efi/boot-state => 
+{"cmd":"six-status"} -> {"ok":true,"state":"waiting"}
+{"cmd":"six-enable"} -> {"ok":true,"state":"waiting"}
+!ls $S/six => enabled keep progress size staged
+{"cmd":"six-disable"} -> {"ok":true,"state":"off"}
+!ls $S/six; cat $S/cancel.log; cat $S/efi/boot-state => keep progress size staged cancelled target=next trial=1 attempts=0
+{"cmd":"six-status"} -> {"ok":true,"state":"off"}
+{"cmd":"six-disable"} -> {"ok":true,"state":"off"}
+!rm $S/bridge; printf 'target=next\ntrial=1\nattempts=2\n' > $S/efi/boot-state => 
+{"cmd":"six-enable"} -> {"ok":true,"state":"ready"}
+{"cmd":"six-disable"} -> {"ok":true,"state":"off"}
+!cat $S/efi/boot-state; ls $S/efi => target=active boot-state kernelcache-next.efi
+{"cmd":"session-reboot"} -> {"ok":false,"error":"reboot/poweroff is only available to the init (pid 1)"}
+{"cmd":"session-poweroff"} -> {"ok":false,"error":"reboot/poweroff is only available to the init (pid 1)"}
+{"cmd":"list-units"} -> {"ok":false,"error":"unknown command: list-units"}
+{"cmd":"bogus"} -> {"ok":false,"error":"unknown command: bogus"}
+{"cmd":""} -> {"ok":false,"error":"unknown command: "}
+not json -> EOF

@@ -1,0 +1,32 @@
+F lo/demo.service|[Service]\nType=simple\nExecStart=/bin/original\n
+F hi/demo.service.d/10-override.conf|[Service]\nType=notify\n
+F hi/demo.service.d/20-b.conf|[Unit]\nDescription=from b\n[Service]\nEnvironment=B=1\nbroken line\n
+F lo/demo.service.d/05-low.conf|[Service]\nEnvironment=LOW=1\nType=exec\n
+F hi/demo.service.d/readme.txt|[Service]\nType=ignored\n
+F hi/demo.service.d/sub.conf/inner|x
+F lo/x.service|[Service]\nExecStart=/bin/low\n
+F hi/x.service|[Service]\nExecStart=/bin/high\n
+F lo/realname.service|[Service]\nExecStart=/bin/real %n\n
+L hi/alias.service|/nonexistent/abs/realname.service
+F lo/masked.service|[Service]\nExecStart=/bin/never\n
+L hi/masked.service|/dev/null
+F lo/getty@.service|[Unit]\nDescription=Getty on %I (%i) of %p as %n\n[Service]\nExecStart=/sbin/agetty %I --file %f\n
+F hi/getty@.service.d/10.conf|[Service]\nEnvironment=TEMPLATE=%i\n
+F hi/getty@tty1.service.d/20.conf|[Service]\nEnvironment=ONLY=tty1\n
+F hi/getty@tty2.service|[Service]\nExecStart=/sbin/special %i\n
+F lo/none.service.d/a.conf|[Service]\nExecStart=/bin/dropin-only\n
+F lo/multi-user.target|[Unit]\nDescription=Multi-User\n
+F lo/multi-user.target.wants/foo.service|
+F lo/multi-user.target.wants/bar.service|
+F hi/multi-user.target.wants/foo.service|
+F hi/multi-user.target.wants/zed.service|
+F lo/multi-user.target.wants/dir.service/x|
+F lo/multi-user.target.requires/crit.service|
+L hi/default.target|/nonexistent/multi-user.target
+F lo/default.target.wants/foo.service|
+F lo/default.target.wants/extra.service|
+F lo/ident.service|[Service]\nExecStart=/bin/id %H %m %b %h %u %U %t %%\n
+F lo/selfy.service|[Service]\nExecStart=/bin/selfy\n
+L hi/selfy.service|../lo/selfy.service
+L hi/dangling.service|/nonexistent/dangling.service
+F lo/esc@.service|[Service]\nExecStart=/bin/esc %I %i %f\n

@@ -1,0 +1,26 @@
+# a comment
+; another
+Stray=before any section
+[Unit]
+Description=Instance %i of %p (%n) at %t for %u/%U in %h, 100%% sure, %z unknown, trailing %
+Documentation=man:odd(8) \
+    https://example.org/a \
+  https://example.org/b
+After=network.target   time.target
+After=
+After=late.target
+not an assignment
+[Broken
+[Service]
+ExecStart=/usr/bin/odd --file %f --name %N --inst %I \
+   --last
+Restart = on-failure 
+RestartSec=1min 30s
+TimeoutStopSec=infinity
+Nice=-5
+RemainAfterExit=YES
+Environment=A=1 "B=two words"
+Environment=C=3
+[Install]
+WantedBy=multi-user.target
+Continued=yes \

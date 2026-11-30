@@ -1,0 +1,352 @@
+== bad-dir.service
+start: bad-dir.service: fork/exec /bin/true: no such file or directory
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: ""
+out: ""
+== bare-missing.service
+start: bare-missing.service: exec: "definitely-not-a-program": executable file not found in $PATH
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: ""
+out: ""
+== bare-name.service
+start: ok
+state: active
+settled: state=active restarts=0
+stopped: state=inactive
+events: 
+log: ""
+out: ""
+== clean-exit.service
+start: ok
+state: active
+settled: state=inactive restarts=0
+stopped: state=inactive
+events: 
+log: "run\nstoppost\nstoppost\n"
+out: ""
+== condition-any.service
+start: ok
+state: inactive
+settled: state=inactive restarts=0
+stopped: state=inactive
+events: 
+log: "ran\n"
+out: ""
+== condition-false.service
+start: ok
+state: inactive
+settled: state=inactive restarts=0
+stopped: state=inactive
+events: 
+log: ""
+out: ""
+== condition-neg.service
+start: ok
+state: inactive
+settled: state=inactive restarts=0
+stopped: state=inactive
+events: 
+log: "ran\n"
+out: ""
+== condition-none.service
+start: ok
+state: inactive
+settled: state=inactive restarts=0
+stopped: state=inactive
+events: 
+log: ""
+out: ""
+== dbus-noname.service
+start: ok
+state: active
+settled: state=active restarts=0
+stopped: state=inactive
+events: 
+log: "run\n"
+out: ""
+== env-missing.service
+start: env-missing.service: EnvironmentFile=%t/missing.env: open %t/missing.env: no such file or directory
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: ""
+out: ""
+== env-path.service
+start: ok
+state: inactive
+settled: state=inactive restarts=0
+stopped: state=inactive
+events: 
+log: "/custom/bin:/bin:/usr/bin\n"
+out: ""
+== envs.service
+start: ok
+state: inactive
+settled: state=inactive restarts=0
+stopped: state=inactive
+events: 
+log: "A=3\nB=file\nFROMFILE=yes\nPATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n/\n"
+out: ""
+== forking-fail.service
+start: forking-fail.service: forking launcher failed
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=1 signaled=false signal=0 watchdog=false
+log: "launched\n"
+out: ""
+== forking-nopid.service
+start: ok
+state: active
+settled: state=active restarts=0
+stopped: state=inactive
+events: 
+log: "launched\n"
+out: ""
+== forking-ok.service
+start: ok
+state: active
+settled: state=active restarts=0
+stopped: state=inactive
+events: 
+log: "launched\npost\n"
+out: ""
+== forking-timeout.service
+start: forking-timeout.service: forking launcher timed out after 300ms
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: "launched\n"
+out: ""
+== group-missing.service
+start: group-missing.service: Group=no-such-group-here: group: unknown group no-such-group-here
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: ""
+out: ""
+== idle-exec.service
+start: ok
+state: active
+settled: state=active restarts=0
+stopped: state=inactive
+events: 
+log: "run\n"
+out: ""
+== missing-binary.service
+start: missing-binary.service: fork/exec /nonexistent/bin: no such file or directory
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: ""
+out: ""
+== no-exec.service
+start: no-exec.service: no ExecStart
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: ""
+out: ""
+== not-executable.service
+start: not-executable.service: fork/exec /etc/passwd: permission denied
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: ""
+out: ""
+== notify-early-restart.service
+start: notify-early-restart.service: exited before READY=1
+state: failed
+settled: state=failed restarts=2
+stopped: state=inactive
+events: failed code=1 signaled=false signal=0 watchdog=false; failed code=1 signaled=false signal=0 watchdog=false; restarted 1; failed code=1 signaled=false signal=0 watchdog=false; restarted 2; failed code=1 signaled=false signal=0 watchdog=false
+log: "run\nrun\nrun\n"
+out: ""
+== notify-early.service
+start: notify-early.service: exited before READY=1
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: "run\n"
+out: ""
+== notify-ok.service
+start: ok
+state: active
+settled: state=active restarts=0
+stopped: state=inactive
+events: 
+log: "atom/notify/notify-ok.service.sock\npost\n"
+out: ""
+== notify-pings.service
+start: ok
+state: active
+settled: state=active restarts=0
+stopped: state=inactive
+events: 
+log: ""
+out: ""
+== notify-timeout.service
+start: notify-timeout.service: start timed out after 300ms (no READY=1)
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: "run\n"
+out: ""
+== notify-watchdog.service
+start: ok
+state: active
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=true signal=6 watchdog=true
+log: "400000\n"
+out: ""
+== oneshot-fail.service
+start: oneshot-fail.service: ExecStart (oneshot): /bin/sh: exit code 3 (signaled=false)
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: "one\ntwo\nstoppost\nstoppost\n"
+out: ""
+== oneshot-ignore.service
+start: ok
+state: inactive
+settled: state=inactive restarts=0
+stopped: state=inactive
+events: 
+log: "after\n"
+out: ""
+== oneshot-ok.service
+start: ok
+state: inactive
+settled: state=inactive restarts=0
+stopped: state=inactive
+events: 
+log: "one\ntwo\npost\nstoppost\n"
+out: ""
+== oneshot-remain.service
+start: ok
+state: active
+settled: state=active restarts=0
+stopped: state=inactive
+events: 
+log: "one\nstop\n"
+out: ""
+== oneshot-signal.service
+start: oneshot-signal.service: ExecStart (oneshot): /bin/sh: exit code 0 (signaled=true)
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: ""
+out: ""
+== output.service
+start: ok
+state: inactive
+settled: state=inactive restarts=0
+stopped: state=inactive
+events: 
+log: ""
+out: "line one\nline two\npartial"
+== pre-fail.service
+start: pre-fail.service: ExecStartPre: /bin/false: exit code 1 (signaled=false)
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: "pre\nstoppost\n"
+out: ""
+== pre-ignore.service
+start: ok
+state: active
+settled: state=active restarts=0
+stopped: state=inactive
+events: 
+log: "main\n"
+out: ""
+== pre-missing.service
+start: pre-missing.service: ExecStartPre: fork/exec /nonexistent/pre: no such file or directory
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: ""
+out: ""
+== pre-timeout.service
+start: pre-timeout.service: ExecStartPre: /bin/sleep: exit code 0 (signaled=true)
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: ""
+out: ""
+== restart-abort.service
+start: ok
+state: active
+settled: state=failed restarts=1
+stopped: state=inactive
+events: failed code=0 signaled=true signal=6 watchdog=false; restarted 1; failed code=0 signaled=true signal=6 watchdog=false
+log: "run\nrun\n"
+out: ""
+== restart-always.service
+start: ok
+state: active
+settled: state=failed restarts=2
+stopped: state=inactive
+events: restarted 1; restarted 2; failed code=0 signaled=false signal=0 watchdog=false
+log: "run\nrun\nrun\n"
+out: ""
+== restart-failure.service
+start: ok
+state: active
+settled: state=failed restarts=3
+stopped: state=inactive
+events: failed code=1 signaled=false signal=0 watchdog=false; restarted 1; failed code=1 signaled=false signal=0 watchdog=false; restarted 2; failed code=1 signaled=false signal=0 watchdog=false; restarted 3; failed code=1 signaled=false signal=0 watchdog=false
+log: "run\nrun\nrun\nrun\nstoppost\n"
+out: ""
+== restart-no.service
+start: ok
+state: active
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=2 signaled=false signal=0 watchdog=false
+log: "run\nstoppost\nstoppost\n"
+out: ""
+== simple-ok.service
+start: ok
+state: active
+settled: state=active restarts=0
+stopped: state=inactive
+events: 
+log: "pre\nmain\npost\nstop\nstoppost\n"
+out: "to-stdout\nto-stderr"
+== stop-stubborn.service
+start: ok
+state: active
+settled: state=active restarts=0
+stopped: state=inactive
+events: 
+log: "up\nstoppost\n"
+out: ""
+== user-missing.service
+start: user-missing.service: User=no-such-user-here: user: unknown user no-such-user-here
+state: failed
+settled: state=failed restarts=0
+stopped: state=inactive
+events: failed code=0 signaled=false signal=0 watchdog=false
+log: ""
+out: ""

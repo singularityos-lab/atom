@@ -1,0 +1,545 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.bytes
+import std.format
+import std.parse
+import std.text
+
+// What the kernel says about memory, in bytes.
+struct memoryState {
+    total u64
+    available u64
+    swapTotal u64
+    swapFree u64
+
+    // Returns the amount of available memory below which the machine is
+    // in trouble: a thirty-second of the whole, at least 256 MiB.
+    fn floor(self) u64 {
+        const part = self.total / 32
+        if part < 268435456 return 268435456
+        part
+    }
+
+    // Reports whether memory has run out. `stalled` and `elapsed` are the
+    // microseconds every task waited for memory and the microseconds that
+    // went by.
+    fn exhausted(self, stalled u64, elapsed u64) bool {
+        if self.total == 0 || self.available > self.floor() return false
+        self.swapTotal == 0 || self.swapFree < self.swapTotal / 4 || stalled * 10 >= elapsed
+    }
+}
+
+fn procText(path String, limit u64) Option<String> {
+    const data = linux.ReadRange(path, 0, limit) else {
+        return .None
+    }
+    .Some(lossyText(data))
+}
+
+fn readMemoryState(path String) Option<memoryState> {
+    const content = procText(path, 16384)
+    var state = memoryState { total = 0 available = 0 swapTotal = 0 swapFree = 0 }
+    match content {
+        None: {
+            return .None
+        }
+        Some(found): {
+            const lines = textLines(found)
+            var index = 0
+            while index < lines.Len() {
+                var fields = bootkit.NoNames()
+                appendFields(&fields, lines.At(index))
+                index += 1
+                if fields.Len() < 2 continue
+                const value = parse.U64(fields.At(1)) else {
+                    continue
+                }
+                const name = fields.At(0)
+                if name == "MemTotal:" {
+                    state.total = value * 1024
+                }
+                if name == "MemAvailable:" {
+                    state.available = value * 1024
+                }
+                if name == "SwapTotal:" {
+                    state.swapTotal = value * 1024
+                }
+                if name == "SwapFree:" {
+                    state.swapFree = value * 1024
+                }
+            }
+        }
+    }
+    .Some(state)
+}
+
+// Returns the microseconds every task has waited for memory since boot.
+fn readFullStall(path String) u64 {
+    const content = procText(path, 4096)
+    match content {
+        None: {
+            return 0
+        }
+        Some(found): {
+            const lines = textLines(found)
+            var index = 0
+            while index < lines.Len() {
+                const line = lines.At(index)
+                index += 1
+                if !text.StartsWith(line, "full ") continue
+                var fields = bootkit.NoNames()
+                appendFields(&fields, line)
+                var position = 0
+                while position < fields.Len() {
+                    const field = fields.At(position)
+                    position += 1
+                    if !text.StartsWith(field, "total=") continue
+                    const value = parse.U64(bootkit.Slice(field, 6, text.ByteLen(field))) else {
+                        return 0
+                    }
+                    return value
+                }
+            }
+        }
+    }
+    0
+}
+
+// One process that holds memory which cannot be written back to a file.
+struct heldMemory {
+    pid i64
+    session i64
+    cgroup String
+    name String
+    bytes u64
+}
+
+fn noHeldMemory() heldMemory {
+    heldMemory { pid = 0 session = 0 cgroup = "" name = "" bytes = 0 }
+}
+
+fn anonymousBytes(status String) u64 {
+    var total u64 = 0
+    const lines = textLines(status)
+    var index = 0
+    while index < lines.Len() {
+        var fields = bootkit.NoNames()
+        appendFields(&fields, lines.At(index))
+        index += 1
+        if fields.Len() < 2 continue
+        if fields.At(0) != "RssAnon:" && fields.At(0) != "VmSwap:" continue
+        const value = parse.U64(fields.At(1)) else {
+            continue
+        }
+        total += value * 1024
+    }
+    total
+}
+
+fn ownCgroup(content String) String {
+    var found = ""
+    const lines = textLines(bootkit.Trim(content))
+    var index = 0
+    while index < lines.Len() {
+        const line = lines.At(index)
+        index += 1
+        if text.StartsWith(line, "0::") {
+            found = bootkit.Slice(line, 3, text.ByteLen(line))
+        }
+    }
+    found
+}
+
+// Reads what a process holds. Kernel threads, processes that are already
+// gone, the ones marked never to be stopped and the ones that hold nothing
+// give no answer.
+fn readHeldMemory(root String, pid i64) Option<heldMemory> {
+    const directory = root + "/" + format.I64(pid)
+    const read = procText(directory + "/stat", 4096)
+    var stat = ""
+    match read {
+        None: {
+            return .None
+        }
+        Some(found): {
+            stat = found
+        }
+    }
+    const end = lastIndex(stat, 41)
+    const start = firstIndex(stat, 40)
+    if start < 0 || end < start return .None
+    const opening = u64.From(start) else {
+        return .None
+    }
+    const closing = u64.From(end) else {
+        return .None
+    }
+    var fields = bootkit.NoNames()
+    appendFields(&fields, bootkit.Slice(stat, closing + 1, text.ByteLen(stat)))
+    if fields.Len() < 7 return .None
+    var flags u64 = 0
+    const parsed = parse.U64(fields.At(6))
+    match parsed {
+        Ok(value): {
+            flags = value
+        }
+        Err(error): {}
+    }
+    if (flags & 2097152) != 0 || fields.At(0) == "Z" || fields.At(0) == "X" return .None
+    const adjust = procText(directory + "/oom_score_adj", 64)
+    match adjust {
+        Some(value): {
+            if bootkit.Trim(value) == "-1000" return .None
+        }
+        None: {}
+    }
+    var held = noHeldMemory()
+    held.pid = pid
+    const session = parse.I64(fields.At(3))
+    match session {
+        Ok(value): {
+            held.session = value
+        }
+        Err(error): {}
+    }
+    held.name = bootkit.Slice(stat, opening + 1, closing)
+    const status = procText(directory + "/status", 16384)
+    match status {
+        None: {
+            return .None
+        }
+        Some(content): {
+            held.bytes = anonymousBytes(content)
+        }
+    }
+    const cgroup = procText(directory + "/cgroup", 4096)
+    match cgroup {
+        Some(content): {
+            held.cgroup = ownCgroup(content)
+        }
+        None: {}
+    }
+    if held.bytes == 0 return .None
+    .Some(held)
+}
+
+// Reports whether a cgroup holds what the machine needs to stay usable:
+// the system services and the session itself.
+fn protectedCgroup(cgroup String) bool {
+    if cgroup == "" || cgroup == "/" || cgroup == "/init.scope" return true
+    if text.StartsWith(cgroup, "/system.slice/") return true
+    text.StartsWith(baseName(cgroup), "session-") && text.EndsWith(cgroup, ".scope")
+}
+
+// The processes of one session in one cgroup, which are stopped together.
+struct Victim {
+    // Names the cgroup they run in.
+    Cgroup String
+    // Holds the id of their session.
+    Session i64
+    // Holds the bytes they would give back.
+    Bytes u64
+    // Lists their process ids in rising order, as numbers between spaces.
+    Processes String
+    // Names the program that leads the session.
+    Leader String
+    // Tells that there is a victim at all.
+    Found bool
+}
+
+fn noVictim() Victim {
+    Victim { Cgroup = "" Session = 0 Bytes = 0 Processes = "" Leader = "" Found = false }
+}
+
+// The groups of processes found so far, column by column.
+struct victimTable {
+    keys bootkit.Names
+    cgroups bootkit.Names
+    sessions bootkit.Names
+    amounts bootkit.Names
+    processes bootkit.Names
+    leaders bootkit.Names
+
+    fn add(&self, held heldMemory) void {
+        var session = held.session
+        if session <= 1 {
+            session = held.pid
+        }
+        const key = format.I64(session) + " " + held.cgroup
+        var place = self.keys.Find(key)
+        if place < 0 {
+            place = self.keys.Len()
+            self.keys.Append(text.Copy(key))
+            self.cgroups.Append(text.Copy(held.cgroup))
+            self.sessions.Append(format.I64(session))
+            self.amounts.Append("0")
+            self.processes.Append("")
+            self.leaders.Append("")
+        }
+        const before = unsignedOf(self.amounts.At(place))
+        self.amounts = withEntry(self.amounts, place, format.U64(before + held.bytes))
+        const listed = insertedNumber(self.processes.At(place), held.pid)
+        self.processes = withEntry(self.processes, place, listed)
+        if held.pid == session || self.leaders.At(place) == "" {
+            self.leaders = withEntry(self.leaders, place, held.name)
+        }
+    }
+
+    // Picks the group that holds the most among the protected ones or
+    // among the others; the smaller session wins a tie.
+    fn largest(self, guarded bool) Victim {
+        var best = noVictim()
+        var index = 0
+        while index < self.keys.Len() {
+            const cgroup = self.cgroups.At(index)
+            const amount = unsignedOf(self.amounts.At(index))
+            const session = numberOf(self.sessions.At(index))
+            const place = index
+            index += 1
+            if protectedCgroup(cgroup) != guarded continue
+            const better = amount > best.Bytes || (amount == best.Bytes && session < best.Session)
+            if best.Found && !better continue
+            best = Victim {
+                Cgroup = text.Copy(cgroup)
+                Session = session
+                Bytes = amount
+                Processes = text.Copy(self.processes.At(place))
+                Leader = text.Copy(self.leaders.At(place))
+                Found = true
+            }
+        }
+        best
+    }
+}
+
+fn unsignedOf(value String) u64 {
+    const number = parse.U64(value) else {
+        return 0
+    }
+    number
+}
+
+// Returns a list with one entry replaced.
+fn withEntry(names bootkit.Names, place i32, value String) bootkit.Names {
+    var out = bootkit.NoNames()
+    var index = 0
+    while index < names.Len() {
+        if index == place {
+            out.Append(text.Copy(value))
+        } else {
+            out.Append(text.Copy(names.At(index)))
+        }
+        index += 1
+    }
+    out
+}
+
+// Adds a number to numbers written in rising order between spaces.
+fn insertedNumber(list String, value i64) String {
+    var fields = bootkit.NoNames()
+    appendFields(&fields, list)
+    var out = ""
+    var placed = false
+    var index = 0
+    while index < fields.Len() {
+        if !placed && numberOf(fields.At(index)) > value {
+            out = out + format.I64(value) + " "
+            placed = true
+        }
+        out = out + fields.At(index) + " "
+        index += 1
+    }
+    if !placed {
+        out = out + format.I64(value) + " "
+    }
+    bootkit.Trim(out)
+}
+
+// Picks what to stop among the processes under a `/proc` directory: the
+// group that holds the most outside the protected cgroups, or inside them
+// when nothing else is left. The init and the caller are never picked.
+fn PickVictim(root String) Victim {
+    var table = victimTable {
+        keys = bootkit.NoNames()
+        cgroups = bootkit.NoNames()
+        sessions = bootkit.NoNames()
+        amounts = bootkit.NoNames()
+        processes = bootkit.NoNames()
+        leaders = bootkit.NoNames()
+    }
+    const caller = i64.From(linux.Process())
+    const entries = bootkit.ChildNames(root).Sorted()
+    var index = 0
+    while index < entries.Len() {
+        const parsed = parse.I64(entries.At(index))
+        index += 1
+        match parsed {
+            Ok(pid): {
+                if pid != 1 && pid != caller {
+                    const held = readHeldMemory(root, pid)
+                    match held {
+                        Some(found): table.add(found)
+                        None: {}
+                    }
+                }
+            }
+            Err(error): {}
+        }
+    }
+    const unguarded = table.largest(false)
+    if unguarded.Found return unguarded
+    table.largest(true)
+}
+
+// Stops the largest holder of memory before the machine stops answering.
+// The kernel wakes it when tasks begin to wait for memory; it then looks
+// ten times a second until memory has been plentiful for five seconds.
+struct MemoryGuard {
+    // Names the file of the kernel that tells how long tasks waited.
+    Pressure String
+    // Names the `/proc` directory to look for processes in.
+    Root String
+    descriptor i32
+    watching bool
+    lastStall u64
+    lastLook i64
+    calm i64
+    stuck bool
+
+    // Asks the kernel to tell when tasks wait for memory, and returns the
+    // descriptor to watch for it, or a negative number when it cannot.
+    fn Start(&self, &log BootLog) i32 {
+        const opened = linux.OpenToUpdate(self.Pressure) else error {
+            log.Line("memory guard: open " + self.Pressure + ": " + errnoText(error))
+            return -1
+        }
+        // Reads of the trigger are never made, so they cannot wait.
+        discard linux.DoNotWait(opened)
+        const asked = linux.WriteSome(opened, bytes.FromText("some 100000 1000000\0"))
+        match asked {
+            Ok(count): {}
+            Err(error): {
+                linux.CloseDescriptor(opened)
+                log.Line("memory guard: trigger: " + errnoText(error))
+                return -1
+            }
+        }
+        const locked = linux.LockMemoryOnDemand()
+        match locked {
+            Ok: {}
+            Err(error): log.Line("memory guard: mlockall: " + errnoText(error))
+        }
+        log.Line("memory guard armed on " + self.Pressure)
+        self.descriptor = opened
+        opened
+    }
+
+    // Begins to look closely, on a wake from the kernel. Returns whether
+    // `Look` is to be called a tenth of a second from now.
+    fn Woke(&self) bool {
+        if self.watching return false
+        self.watching = true
+        self.lastStall = readFullStall(self.Pressure)
+        self.lastLook = clock()
+        self.calm = 0
+        self.stuck = false
+        true
+    }
+
+    fn relieve(&self, &log BootLog, state memoryState, percent u64) bool {
+        const victim = PickVictim(self.Root)
+        if !victim.Found {
+            if !self.stuck {
+                log.Line("memory guard: memory exhausted and nothing left to stop")
+            }
+            return false
+        }
+        var fields = bootkit.NoNames()
+        appendFields(&fields, victim.Processes)
+        var stopped = 0
+        var index = 0
+        while index < fields.Len() {
+            const pid = descriptorOf(fields.At(index))
+            index += 1
+            const ended = linux.End(pid)
+            match ended {
+                Ok: {
+                    stopped += 1
+                }
+                Err(error): {}
+            }
+        }
+        log.Line(
+            "memory guard: stopped " + victim.Leader + " (session " + format.I64(victim.Session) +
+            ", " +
+            format.I32(stopped) + " processes, " + format.U64(victim.Bytes >> 20) + " MB) in " +
+            victim.Cgroup + "; available " + format.U64(state.available >> 20) + " MB, swap free " +
+            format.U64(state.swapFree >> 20) + " MB, stalled " + format.U64(percent) + "%"
+        )
+        true
+    }
+
+    // Looks once at memory and stops a holder when it has run out. Returns
+    // whether to look again a tenth of a second from now.
+    fn Look(&self, &log BootLog) bool {
+        if !self.watching return false
+        const read = readMemoryState(self.Root + "/meminfo")
+        var state = memoryState { total = 0 available = 0 swapTotal = 0 swapFree = 0 }
+        match read {
+            None: {
+                self.watching = false
+                return false
+            }
+            Some(found): {
+                state = found
+            }
+        }
+        const stall = readFullStall(self.Pressure)
+        const now = clock()
+        var stalled u64 = 0
+        if stall > self.lastStall {
+            stalled = stall - self.lastStall
+        }
+        var elapsed u64 = 1
+        const passed = u64.From((now - self.lastLook) / 1000)
+        match passed {
+            Ok(value): {
+                if value > 0 {
+                    elapsed = value
+                }
+            }
+            Err(error): {}
+        }
+        self.lastStall = stall
+        self.lastLook = now
+        if state.available > 2 * state.floor() {
+            self.calm += 1
+            if self.calm >= 50 {
+                self.watching = false
+            }
+            return self.watching
+        }
+        self.calm = 0
+        const percent = stalled * 100 / elapsed
+        if state.exhausted(stalled, elapsed) && !self.relieve(&log, state, percent) {
+            self.stuck = true
+        }
+        true
+    }
+}
+
+// Creates a guard that reads the usual files of the kernel.
+fn NewMemoryGuard() MemoryGuard {
+    MemoryGuard {
+        Pressure = "/proc/pressure/memory"
+        Root = "/proc"
+        descriptor = -1
+        watching = false
+        lastStall = 0
+        lastLook = 0
+        calm = 0
+        stuck = false
+    }
+}

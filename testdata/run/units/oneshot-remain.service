@@ -1,0 +1,5 @@
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo one >> %t/%p.log'
+ExecStop=/bin/sh -c 'echo stop >> %t/%p.log'

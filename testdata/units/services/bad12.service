@@ -1,0 +1,4 @@
+[Service]
+ExecStart=/bin/ok
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=0

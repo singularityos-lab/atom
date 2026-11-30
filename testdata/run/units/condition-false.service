@@ -1,0 +1,4 @@
+[Unit]
+ConditionPathExists=/nonexistent/thing
+[Service]
+ExecStart=/bin/sh -c 'echo never >> %t/%p.log'

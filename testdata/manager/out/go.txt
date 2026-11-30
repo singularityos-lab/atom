@@ -1,0 +1,163 @@
+missing ["bad.service" "missing-file.service"]
+critical ["crit.service"]
+timers ["t.timer"]
+-- built
+a.service service inactive
+acc.socket socket active
+b.service service inactive
+bad.service service not-found
+basic.target target active
+boot.target target active
+c.service service inactive
+crit.service service inactive
+d.service service inactive
+fail.service service inactive
+masked.service service active
+missing-file.service service not-found
+sock.service service inactive
+sock.socket socket active
+sockets.target target active
+sysinit.target target active
+t.timer timer active
+timers.target target active
+w.service service inactive
+start boot.target: <nil>
+hook active a.service
+hook active acc.socket
+hook active b.service
+hook active bad.service
+hook active boot.target
+hook active c.service
+hook active crit.service
+hook active d.service
+hook active missing-file.service
+hook active sock.service
+hook active sock.socket
+hook active t.timer
+hook active w.service
+hook error fail.service: fail.service: ExecStart (oneshot): /bin/sh: exit code 1 (signaled=false)
+hook starting a.service
+hook starting acc.socket
+hook starting b.service
+hook starting bad.service
+hook starting boot.target
+hook starting c.service
+hook starting crit.service
+hook starting d.service
+hook starting fail.service
+hook starting missing-file.service
+hook starting sock.service
+hook starting sock.socket
+hook starting t.timer
+hook starting w.service
+-- started
+a.service service inactive
+acc.socket socket active
+b.service service active
+bad.service service not-found
+basic.target target active
+boot.target target active
+c.service service inactive
+crit.service service active
+d.service service active
+fail.service service failed
+masked.service service active
+missing-file.service service not-found
+sock.service service active
+sock.socket socket active
+sockets.target target active
+sysinit.target target active
+t.timer timer active
+timers.target target active
+w.service service inactive
+file order.log "a\nb\nc\nfail\nd\nw\nsock\ncrit\n"
+file sock.log "2 mysock:mysock\n"
+accept 1: "got hello from 1"
+accept 2: "got again from 2"
+accept logs: "to-the-log\nto-the-log"
+a logs: "printed by a"
+start e.service: ok
+hook active e.service
+hook starting e.service
+hook stopped d.service (conflicts e.service)
+states d=inactive e=active
+start unknown-thing.service: unknown unit unknown-thing.service
+start fail.service: fail.service failed to start
+start lonely.target: ok
+start bad.service: unknown unit bad.service
+start a.service again: ok
+start later.target: ok
+hook active a.service
+hook active a.service
+hook active badsock.service
+hook active badsock.socket
+hook active later.target
+hook active lonely.target
+hook error badsock.socket: badsock.socket: listen unix %t/order.log/x/y.sock: listen unix %t/order.log/x/y.sock: bind: not a directory
+hook error fail.service: fail.service: ExecStart (oneshot): /bin/sh: exit code 1 (signaled=false)
+hook starting a.service
+hook starting a.service
+hook starting badsock.service
+hook starting badsock.socket
+hook starting fail.service
+hook starting later.target
+hook starting lonely.target
+states lonely=active never=inactive nope=unknown masked=active badsock=active
+stop e.service: ok
+stop zzz.service: unknown unit zzz.service
+stop boot.target unit: ok
+stop badsock.service: ok
+-- before stop
+a.service service inactive
+acc.socket socket active
+b.service service active
+bad.service service not-found
+badsock.service service inactive
+badsock.socket socket active
+basic.target target active
+boot.target target active
+c.service service inactive
+crit.service service active
+d.service service inactive
+e.service service inactive
+fail.service service failed
+later.target target active
+lonely.target target active
+masked.service service active
+missing-file.service service not-found
+sock.service service active
+sock.socket socket active
+sockets.target target active
+sysinit.target target active
+t.timer timer active
+timers.target target active
+unknown-thing.service service not-found
+w.service service inactive
+stop boot.target: <nil>
+-- stopped
+a.service service inactive
+acc.socket socket active
+b.service service inactive
+bad.service service not-found
+badsock.service service inactive
+badsock.socket socket active
+basic.target target active
+boot.target target active
+c.service service inactive
+crit.service service inactive
+d.service service inactive
+e.service service inactive
+fail.service service inactive
+later.target target active
+lonely.target target active
+masked.service service active
+missing-file.service service not-found
+sock.service service inactive
+sock.socket socket active
+sockets.target target active
+sysinit.target target active
+t.timer timer active
+timers.target target active
+unknown-thing.service service not-found
+w.service service inactive
+file order.log "a\nb\nc\nfail\nd\nw\nsock\ncrit\nstop-d\ne\nfail\na\na\nstop-crit\nstop-sock\nstop-d\nstop-b\n"

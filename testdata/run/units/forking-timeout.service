@@ -1,0 +1,4 @@
+[Service]
+Type=forking
+TimeoutStartSec=300ms
+ExecStart=/bin/sh -c 'echo launched >> %t/%p.log; exec sleep 3'

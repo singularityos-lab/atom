@@ -1,0 +1,7 @@
+MemTotal:       16000000 kB
+MemFree:          100000 kB
+MemAvailable:     300000 kB
+Bogus line
+SwapTotal:       8000000 kB
+SwapFree:        1000000 kB
+HugePages_Total:       0

@@ -1,0 +1,24 @@
+== acc.socket
+service=acc.service fdname=acc.socket mode=666 accept=true max=64
+listen stream unix /x
+== empty.socket
+service=empty.service fdname=empty.socket mode=666 accept=false max=64
+== full.socket
+service=other.service fdname=myfds mode=660 accept=true max=8
+listen stream unix /run/a.sock
+listen stream unix @abstract-name
+listen stream tcp :8080
+listen stream tcp 127.0.0.1:9000
+listen stream tcp [::1]:9001
+listen datagram unixgram /run/d.sock
+listen datagram udp :514
+listen datagram unixgram @dgram
+== modes.socket
+service=modes.service fdname=modes.socket mode=600 accept=true max=12
+listen stream unix /x
+== odd@inst.socket
+service=odd.service fdname=odd@inst.socket mode=666 accept=false max=64
+listen stream unix /run/odd.sock
+== plain.socket
+service=plain.service fdname=plain.socket mode=666 accept=false max=64
+listen stream unix /run/plain.sock

@@ -1,0 +1,39 @@
+{"cmd":"sdb-status"}
+{"cmd":"sdb-enable"}
+!ls $S/sdb
+{"cmd":"sdb-status"}
+{"cmd":"sdb-enable"}
+{"cmd":"sdb-disable"}
+!ls $S/sdb
+{"cmd":"sdb-disable"}
+{"cmd":"six-status"}
+!touch $S/six/attempted $S/six/attempted.2 $S/six/keep
+{"cmd":"six-enable"}
+!ls $S/six
+{"cmd":"six-status"}
+!echo 40 > $S/six/progress
+{"cmd":"six-status"}
+!echo 100 > $S/six/progress; echo 1000 > $S/six/size; head -c 250 /dev/zero > $S/dl.tmp
+{"cmd":"six-status"}
+!rm $S/dl.tmp; printf 'target=next\ntrial=1\nattempts=3\n' > $S/efi/boot-state
+{"cmd":"six-status"}
+!printf kernel > $S/efi/kernelcache-next.efi; sha256sum $S/efi/kernelcache-next.efi | cut -d' ' -f1 > $S/six/staged
+{"cmd":"six-status"}
+!printf 'target=next\ntrial=1\nattempts=0\n' > $S/efi/boot-state
+{"cmd":"six-status"}
+{"cmd":"six-enable"}
+!ls $S/six
+{"cmd":"six-disable"}
+!ls $S/six; cat $S/cancel.log; cat $S/efi/boot-state
+{"cmd":"six-status"}
+{"cmd":"six-disable"}
+!rm $S/bridge; printf 'target=next\ntrial=1\nattempts=2\n' > $S/efi/boot-state
+{"cmd":"six-enable"}
+{"cmd":"six-disable"}
+!cat $S/efi/boot-state; ls $S/efi
+{"cmd":"session-reboot"}
+{"cmd":"session-poweroff"}
+{"cmd":"list-units"}
+{"cmd":"bogus"}
+{"cmd":""}
+not json

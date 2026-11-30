@@ -1,0 +1,609 @@
+== start atom-boot-success.service
+units: atom-boot-success.service
+layer 0: atom-boot-success.service
+missing: 
+broken: 
+waits atom-boot-success.service: 
+== stop atom-boot-success.service
+units: atom-boot-success.service
+layer 0: atom-boot-success.service
+missing: 
+broken: 
+waits atom-boot-success.service: 
+== start atom-e2e.service
+units: atom-e2e.service
+layer 0: atom-e2e.service
+missing: 
+broken: 
+waits atom-e2e.service: 
+== stop atom-e2e.service
+units: atom-e2e.service
+layer 0: atom-e2e.service
+missing: 
+broken: 
+waits atom-e2e.service: 
+== start atom-fscrypt-de.service
+units: atom-fscrypt-de.service
+layer 0: atom-fscrypt-de.service
+missing: 
+broken: 
+waits atom-fscrypt-de.service: 
+== stop atom-fscrypt-de.service
+units: atom-fscrypt-de.service
+layer 0: atom-fscrypt-de.service
+missing: 
+broken: 
+waits atom-fscrypt-de.service: 
+== start atom-hostname-setup.service
+units: atom-hostname-setup.service
+layer 0: atom-hostname-setup.service
+missing: 
+broken: 
+waits atom-hostname-setup.service: 
+== stop atom-hostname-setup.service
+units: atom-hostname-setup.service
+layer 0: atom-hostname-setup.service
+missing: 
+broken: 
+waits atom-hostname-setup.service: 
+== start atom-recovery.service
+units: atom-recovery.service
+layer 0: atom-recovery.service
+missing: 
+broken: 
+waits atom-recovery.service: 
+== stop atom-recovery.service
+units: atom-recovery.service
+layer 0: atom-recovery.service
+missing: 
+broken: 
+waits atom-recovery.service: 
+== start atom-vconsole-setup.service
+units: atom-vconsole-setup.service
+layer 0: atom-vconsole-setup.service
+missing: 
+broken: 
+waits atom-vconsole-setup.service: 
+== stop atom-vconsole-setup.service
+units: atom-vconsole-setup.service
+layer 0: atom-vconsole-setup.service
+missing: 
+broken: 
+waits atom-vconsole-setup.service: 
+== start bluetooth.service
+units: bluetooth.service
+layer 0: bluetooth.service
+missing: 
+broken: 
+waits bluetooth.service: 
+== stop bluetooth.service
+units: bluetooth.service
+layer 0: bluetooth.service
+missing: 
+broken: 
+waits bluetooth.service: 
+== start chrony.service
+units: chrony.service
+layer 0: chrony.service
+missing: 
+broken: 
+waits chrony.service: 
+== stop chrony.service
+units: chrony.service
+layer 0: chrony.service
+missing: 
+broken: 
+waits chrony.service: 
+== start crlf.service
+units: crlf.service
+layer 0: crlf.service
+missing: 
+broken: 
+waits crlf.service: 
+== stop crlf.service
+units: crlf.service
+layer 0: crlf.service
+missing: 
+broken: 
+waits crlf.service: 
+== start dbus.service
+units: dbus.service
+layer 0: dbus.service
+missing: 
+broken: 
+waits dbus.service: 
+== stop dbus.service
+units: dbus.service
+layer 0: dbus.service
+missing: 
+broken: 
+waits dbus.service: 
+== start diag-console.service
+units: diag-console.service
+layer 0: diag-console.service
+missing: 
+broken: 
+waits diag-console.service: 
+== stop diag-console.service
+units: diag-console.service
+layer 0: diag-console.service
+missing: 
+broken: 
+waits diag-console.service: 
+== start firmware-probe.service
+units: firmware-probe.service
+layer 0: firmware-probe.service
+missing: 
+broken: 
+waits firmware-probe.service: 
+== stop firmware-probe.service
+units: firmware-probe.service
+layer 0: firmware-probe.service
+missing: 
+broken: 
+waits firmware-probe.service: 
+== start modules-load.service
+units: modules-load.service
+layer 0: modules-load.service
+missing: 
+broken: 
+waits modules-load.service: 
+== stop modules-load.service
+units: modules-load.service
+layer 0: modules-load.service
+missing: 
+broken: 
+waits modules-load.service: 
+== start nvidia-driver-activate.service
+units: nvidia-driver-activate.service
+layer 0: nvidia-driver-activate.service
+missing: 
+broken: 
+waits nvidia-driver-activate.service: 
+== stop nvidia-driver-activate.service
+units: nvidia-driver-activate.service
+layer 0: nvidia-driver-activate.service
+missing: 
+broken: 
+waits nvidia-driver-activate.service: 
+== start odd@.service
+units: odd@.service
+layer 0: odd@.service
+missing: 
+broken: 
+waits odd@.service: 
+== stop odd@.service
+units: odd@.service
+layer 0: odd@.service
+missing: 
+broken: 
+waits odd@.service: 
+== start polkit.service
+units: polkit.service
+layer 0: polkit.service
+missing: 
+broken: 
+waits polkit.service: 
+== stop polkit.service
+units: polkit.service
+layer 0: polkit.service
+missing: 
+broken: 
+waits polkit.service: 
+== start root-vt.service
+units: root-vt.service
+layer 0: root-vt.service
+missing: 
+broken: 
+waits root-vt.service: 
+== stop root-vt.service
+units: root-vt.service
+layer 0: root-vt.service
+missing: 
+broken: 
+waits root-vt.service: 
+== start sealedlogd.service
+units: sealedlogd.service
+layer 0: sealedlogd.service
+missing: 
+broken: 
+waits sealedlogd.service: 
+== stop sealedlogd.service
+units: sealedlogd.service
+layer 0: sealedlogd.service
+missing: 
+broken: 
+waits sealedlogd.service: 
+== start singularity-boot-splash.service
+units: singularity-boot-splash.service
+layer 0: singularity-boot-splash.service
+missing: sinty-logind.service
+broken: 
+waits singularity-boot-splash.service: 
+== stop singularity-boot-splash.service
+units: singularity-boot-splash.service
+layer 0: singularity-boot-splash.service
+missing: sinty-logind.service
+broken: 
+waits singularity-boot-splash.service: 
+== start singularity-compositor.service
+units: singularity-compositor.service
+layer 0: singularity-compositor.service
+missing: 
+broken: 
+waits singularity-compositor.service: 
+== stop singularity-compositor.service
+units: singularity-compositor.service
+layer 0: singularity-compositor.service
+missing: 
+broken: 
+waits singularity-compositor.service: 
+== start singularity-logcollect.service
+units: singularity-logcollect.service
+layer 0: singularity-logcollect.service
+missing: 
+broken: 
+waits singularity-logcollect.service: 
+== stop singularity-logcollect.service
+units: singularity-logcollect.service
+layer 0: singularity-logcollect.service
+missing: 
+broken: 
+waits singularity-logcollect.service: 
+== start singularity-render-setup.service
+units: singularity-render-setup.service
+layer 0: singularity-render-setup.service
+missing: 
+broken: 
+waits singularity-render-setup.service: 
+== stop singularity-render-setup.service
+units: singularity-render-setup.service
+layer 0: singularity-render-setup.service
+missing: 
+broken: 
+waits singularity-render-setup.service: 
+== start sinty-device-late.service
+units: sinty-device-late.service
+layer 0: sinty-device-late.service
+missing: 
+broken: 
+waits sinty-device-late.service: 
+== stop sinty-device-late.service
+units: sinty-device-late.service
+layer 0: sinty-device-late.service
+missing: 
+broken: 
+waits sinty-device-late.service: 
+== start sinty-device-profile.service
+units: sinty-device-profile.service
+layer 0: sinty-device-profile.service
+missing: 
+broken: 
+waits sinty-device-profile.service: 
+== stop sinty-device-profile.service
+units: sinty-device-profile.service
+layer 0: sinty-device-profile.service
+missing: 
+broken: 
+waits sinty-device-profile.service: 
+== start sinty-device-setup.service
+units: sinty-device-setup.service
+layer 0: sinty-device-setup.service
+missing: 
+broken: 
+waits sinty-device-setup.service: 
+== stop sinty-device-setup.service
+units: sinty-device-setup.service
+layer 0: sinty-device-setup.service
+missing: 
+broken: 
+waits sinty-device-setup.service: 
+== start sinty-gpu-driver.service
+units: sinty-gpu-driver.service
+layer 0: sinty-gpu-driver.service
+missing: 
+broken: 
+waits sinty-gpu-driver.service: 
+== stop sinty-gpu-driver.service
+units: sinty-gpu-driver.service
+layer 0: sinty-gpu-driver.service
+missing: 
+broken: 
+waits sinty-gpu-driver.service: 
+== start sinty-logkeep.service
+units: sinty-logkeep.service
+layer 0: sinty-logkeep.service
+missing: 
+broken: 
+waits sinty-logkeep.service: 
+== stop sinty-logkeep.service
+units: sinty-logkeep.service
+layer 0: sinty-logkeep.service
+missing: 
+broken: 
+waits sinty-logkeep.service: 
+== start sinty-loopback.service
+units: sinty-loopback.service
+layer 0: sinty-loopback.service
+missing: 
+broken: 
+waits sinty-loopback.service: 
+== stop sinty-loopback.service
+units: sinty-loopback.service
+layer 0: sinty-loopback.service
+missing: 
+broken: 
+waits sinty-loopback.service: 
+== start sinty-modem-recovery.service
+units: sinty-modem-recovery.service
+layer 0: sinty-modem-recovery.service
+missing: 
+broken: 
+waits sinty-modem-recovery.service: 
+== stop sinty-modem-recovery.service
+units: sinty-modem-recovery.service
+layer 0: sinty-modem-recovery.service
+missing: 
+broken: 
+waits sinty-modem-recovery.service: 
+== start sinty-modem-stack.service
+units: sinty-modem-stack.service
+layer 0: sinty-modem-stack.service
+missing: 
+broken: 
+waits sinty-modem-stack.service: 
+== stop sinty-modem-stack.service
+units: sinty-modem-stack.service
+layer 0: sinty-modem-stack.service
+missing: 
+broken: 
+waits sinty-modem-stack.service: 
+== start sinty-modemd.service
+units: sinty-modem-stack.service sinty-modemd.service
+layer 0: sinty-modem-stack.service
+layer 1: sinty-modemd.service
+missing: 
+broken: 
+waits sinty-modem-stack.service: 
+waits sinty-modemd.service: sinty-modem-stack.service
+== stop sinty-modemd.service
+units: sinty-modem-stack.service sinty-modemd.service
+layer 0: sinty-modemd.service
+layer 1: sinty-modem-stack.service
+missing: 
+broken: 
+waits sinty-modem-stack.service: 
+waits sinty-modemd.service: sinty-modem-stack.service
+== start sinty-nm.service
+units: sinty-nm.service
+layer 0: sinty-nm.service
+missing: iwd.service
+broken: 
+waits sinty-nm.service: 
+== stop sinty-nm.service
+units: sinty-nm.service
+layer 0: sinty-nm.service
+missing: iwd.service
+broken: 
+waits sinty-nm.service: 
+== start sinty-pind.service
+units: sinty-pind.service
+layer 0: sinty-pind.service
+missing: 
+broken: 
+waits sinty-pind.service: 
+== stop sinty-pind.service
+units: sinty-pind.service
+layer 0: sinty-pind.service
+missing: 
+broken: 
+waits sinty-pind.service: 
+== start sinty-pstore.service
+units: sinty-pstore.service
+layer 0: sinty-pstore.service
+missing: local-fs.target
+broken: 
+waits sinty-pstore.service: 
+== stop sinty-pstore.service
+units: sinty-pstore.service
+layer 0: sinty-pstore.service
+missing: local-fs.target
+broken: 
+waits sinty-pstore.service: 
+== start sinty-recoverd.service
+units: sinty-recoverd.service
+layer 0: sinty-recoverd.service
+missing: 
+broken: 
+waits sinty-recoverd.service: 
+== stop sinty-recoverd.service
+units: sinty-recoverd.service
+layer 0: sinty-recoverd.service
+missing: 
+broken: 
+waits sinty-recoverd.service: 
+== start sinty-rundir.service
+units: sinty-rundir.service
+layer 0: sinty-rundir.service
+missing: 
+broken: 
+waits sinty-rundir.service: 
+== stop sinty-rundir.service
+units: sinty-rundir.service
+layer 0: sinty-rundir.service
+missing: 
+broken: 
+waits sinty-rundir.service: 
+== start sinty-sysctl.service
+units: sinty-sysctl.service
+layer 0: sinty-sysctl.service
+missing: 
+broken: 
+waits sinty-sysctl.service: 
+== stop sinty-sysctl.service
+units: sinty-sysctl.service
+layer 0: sinty-sysctl.service
+missing: 
+broken: 
+waits sinty-sysctl.service: 
+== start sinty-tier.service
+units: sinty-tier.service
+layer 0: sinty-tier.service
+missing: 
+broken: 
+waits sinty-tier.service: 
+== stop sinty-tier.service
+units: sinty-tier.service
+layer 0: sinty-tier.service
+missing: 
+broken: 
+waits sinty-tier.service: 
+== start sinty-var-run.service
+units: sinty-var-run.service
+layer 0: sinty-var-run.service
+missing: 
+broken: 
+waits sinty-var-run.service: 
+== stop sinty-var-run.service
+units: sinty-var-run.service
+layer 0: sinty-var-run.service
+missing: 
+broken: 
+waits sinty-var-run.service: 
+== start sinty-writeback.service
+units: sinty-writeback.service
+layer 0: sinty-writeback.service
+missing: 
+broken: 
+waits sinty-writeback.service: 
+== stop sinty-writeback.service
+units: sinty-writeback.service
+layer 0: sinty-writeback.service
+missing: 
+broken: 
+waits sinty-writeback.service: 
+== start sinty-zram-setup.service
+units: sinty-zram-setup.service
+layer 0: sinty-zram-setup.service
+missing: 
+broken: 
+waits sinty-zram-setup.service: 
+== stop sinty-zram-setup.service
+units: sinty-zram-setup.service
+layer 0: sinty-zram-setup.service
+missing: 
+broken: 
+waits sinty-zram-setup.service: 
+== start six-bridge-cancel.service
+units: six-bridge-cancel.service
+layer 0: six-bridge-cancel.service
+missing: 
+broken: 
+waits six-bridge-cancel.service: 
+== stop six-bridge-cancel.service
+units: six-bridge-cancel.service
+layer 0: six-bridge-cancel.service
+missing: 
+broken: 
+waits six-bridge-cancel.service: 
+== start six-bridge.service
+units: six-bridge.service
+layer 0: six-bridge.service
+missing: 
+broken: 
+waits six-bridge.service: 
+== stop six-bridge.service
+units: six-bridge.service
+layer 0: six-bridge.service
+missing: 
+broken: 
+waits six-bridge.service: 
+== start wpa_supplicant.service
+units: wpa_supplicant.service
+layer 0: wpa_supplicant.service
+missing: network.target
+broken: 
+waits wpa_supplicant.service: 
+== stop wpa_supplicant.service
+units: wpa_supplicant.service
+layer 0: wpa_supplicant.service
+missing: network.target
+broken: 
+waits wpa_supplicant.service: 
+== start nowhere.target
+units: 
+layer 0: 
+missing: 
+broken: 
+== stop nowhere.target
+units: 
+layer 0: 
+missing: 
+broken: 
+== synthetic start goal.target
+units: a.service b.service c.service d.service e.service goal.target
+layer 0: c.service e.service
+layer 1: b.service d.service
+layer 2: a.service
+layer 3: goal.target
+missing: ghost.service phantom.service
+broken: a.service->c.service d.service->d.service d.service->e.service
+conflict: a.service c.service
+waits a.service: b.service
+waits b.service: c.service
+waits c.service: 
+waits d.service: c.service e.service
+waits e.service: 
+waits goal.target: a.service b.service c.service
+== synthetic stop goal.target
+units: a.service b.service c.service d.service e.service goal.target
+layer 0: goal.target
+layer 1: a.service
+layer 2: b.service d.service
+layer 3: c.service e.service
+missing: ghost.service phantom.service
+broken: a.service->c.service d.service->d.service d.service->e.service
+conflict: a.service c.service
+waits a.service: b.service
+waits b.service: c.service
+waits c.service: 
+waits d.service: c.service e.service
+waits e.service: 
+waits goal.target: a.service b.service c.service
+== synthetic start a.service
+units: a.service d.service
+layer 0: a.service d.service
+missing: 
+broken: d.service->d.service
+waits a.service: 
+waits d.service: 
+== synthetic stop a.service
+units: a.service d.service
+layer 0: a.service d.service
+missing: 
+broken: d.service->d.service
+waits a.service: 
+waits d.service: 
+== synthetic start e.service
+units: e.service
+layer 0: e.service
+missing: phantom.service
+broken: 
+waits e.service: 
+== synthetic stop e.service
+units: e.service
+layer 0: e.service
+missing: phantom.service
+broken: 
+waits e.service: 
+== synthetic start missing.target
+units: 
+layer 0: 
+missing: 
+broken: 
+== synthetic stop missing.target
+units: 
+layer 0: 
+missing: 
+broken: 
+len 44 6

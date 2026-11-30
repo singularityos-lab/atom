@@ -1,0 +1,207 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.text
+
+// What a timer unit asks for: when to start which unit.
+struct Timer {
+    Name String
+    // Names the unit the timer starts.
+    Unit String
+    // Hold lengths of time in nanoseconds; zero means not set.
+    OnBootSec i64
+    OnActiveSec i64
+    OnUnitActiveSec i64
+    OnUnitInactiveSec i64
+    OnCalendar bootkit.Names
+    Persistent bool
+    RandomizedDelay i64
+}
+
+// Reads what a timer unit asks for.
+fn TimerOf(file UnitFile) Timer {
+    Timer {
+        Name = text.Copy(file.Name)
+        Unit = file.GetDefault("Timer", "Unit", file.Prefix + ".service")
+        OnBootSec = file.Duration("Timer", "OnBootSec", 0)
+        OnActiveSec = file.Duration("Timer", "OnActiveSec", 0)
+        OnUnitActiveSec = file.Duration("Timer", "OnUnitActiveSec", 0)
+        OnUnitInactiveSec = file.Duration("Timer", "OnUnitInactiveSec", 0)
+        OnCalendar = file.List("Timer", "OnCalendar")
+        Persistent = file.Bool("Timer", "Persistent", false)
+        RandomizedDelay = file.Duration("Timer", "RandomizedDelaySec", 0)
+    }
+}
+
+fn second() i64 {
+    1000000000
+}
+
+// Returns the start of the local day a moment falls in, in seconds.
+fn dayStart(moment linux.LocalTime) i64 {
+    const stamp = linux.LocalStamp(moment.Year, moment.Month, moment.Day, 0, 0, 0) else {
+        return 0
+    }
+    stamp
+}
+
+// Moves a moment by whole days, months and years on the local calendar,
+// keeping its clock.
+fn shifted(seconds i64, years i64, months i64, days i64) i64 {
+    const moment = linux.LocalTimeOf(seconds) else {
+        return seconds
+    }
+    const stamp = linux.LocalStamp(
+        moment.Year + years,
+        moment.Month + months,
+        moment.Day + days,
+        moment.Hour,
+        moment.Minute,
+        moment.Second
+    ) else {
+        return seconds
+    }
+    stamp
+}
+
+fn weekdayOf(name String) i64 {
+    const day = lowerASCII(name)
+    if day == "sun" || day == "sunday" return 0
+    if day == "mon" || day == "monday" return 1
+    if day == "tue" || day == "tuesday" return 2
+    if day == "wed" || day == "wednesday" return 3
+    if day == "thu" || day == "thursday" return 4
+    if day == "fri" || day == "friday" return 5
+    if day == "sat" || day == "saturday" return 6
+    - 1
+}
+
+// Reads `HH:MM` or `HH:MM:SS` as seconds into the day, or -1.
+fn clockSeconds(value String) i64 {
+    var parts = bootkit.NoNames()
+    const size = text.ByteLen(value)
+    var start u64 = 0
+    var index u64 = 0
+    while index <= size {
+        if index == size || bootkit.ByteAt(value, index) == 58 {
+            parts.Append(bootkit.Slice(value, start, index))
+            start = index + 1
+        }
+        index += 1
+    }
+    if parts.Len() < 2 || parts.Len() > 3 return -1
+    const hour = numberOr(wholeNumber(parts.At(0)), -1)
+    const minute = numberOr(wholeNumber(parts.At(1)), -1)
+    var seconds i64 = 0
+    if parts.Len() == 3 {
+        seconds = numberOr(wholeNumber(parts.At(2)), -1)
+    }
+    if hour < 0 || hour > 23 || minute < 0 || minute > 59 || seconds < 0 || seconds > 59 {
+        return -1
+    }
+    hour * 3600 + minute * 60 + seconds
+}
+
+// Returns the next time a clock is reached on a given weekday, or on any
+// day when the weekday is negative.
+fn nextAtClock(now i64, moment linux.LocalTime, weekday i64, clock i64) i64 {
+    var next = dayStart(moment) + clock
+    if weekday >= 0 {
+        next = shifted(next, 0, 0, (weekday - moment.Weekday + 7) % 7)
+    }
+    if next > now return next
+    if weekday >= 0 return shifted(next, 0, 0, 7)
+    shifted(next, 0, 0, 1)
+}
+
+fn nextNamed(spec String, now i64, moment linux.LocalTime) i64 {
+    if spec == "minutely" return now - now % 60 + 60
+    if spec == "hourly" return dayStart(moment) + (moment.Hour + 1) * 3600
+    if spec == "daily" || spec == "midnight" return nextAtClock(now, moment, -1, 0)
+    if spec == "weekly" return nextAtClock(now, moment, 1, 0)
+    var month = moment.Month
+    if spec == "yearly" || spec == "annually" {
+        month = 1
+    }
+    const first = linux.LocalStamp(moment.Year, month, 1, 0, 0, 0) else {
+        return 0
+    }
+    if first > now return first
+    if spec == "monthly" return shifted(first, 0, 1, 0)
+    shifted(first, 1, 0, 0)
+}
+
+// Returns the next time, in seconds since 1970 UTC, a calendar expression
+// names after a moment, or zero for an expression that is not understood.
+// Understood are `minutely`, `hourly`, `daily`, `weekly`, `monthly`,
+// `yearly`, `*-*-* HH:MM:SS` and `Mon *-*-* HH:MM:SS`.
+fn NextCalendar(expression String, now i64) i64 {
+    const spec = bootkit.Trim(expression)
+    const moment = linux.LocalTimeOf(now) else {
+        return 0
+    }
+    const named = lowerASCII(spec)
+    if oneOf(named, "minutely hourly daily midnight weekly monthly yearly annually") {
+        return nextNamed(named, now, moment)
+    }
+    var fields = bootkit.NoNames()
+    appendFields(&fields, spec)
+    var weekday i64 = -1
+    var clock = ""
+    if fields.Len() == 2 {
+        if fields.At(0) != "*-*-*" return 0
+        clock = fields.At(1)
+    }
+    if fields.Len() == 3 {
+        weekday = weekdayOf(fields.At(0))
+        if weekday < 0 || fields.At(1) != "*-*-*" return 0
+        clock = fields.At(2)
+    }
+    if fields.Len() != 2 && fields.Len() != 3 return 0
+    const seconds = clockSeconds(clock)
+    if seconds < 0 return 0
+    nextAtClock(now, moment, weekday, seconds)
+}
+
+fn earlier(best i64, candidate i64) i64 {
+    if candidate == 0 return best
+    if best == 0 || candidate < best return candidate
+    best
+}
+
+methods Timer {
+    // Returns when the timer elapses next, in nanoseconds since 1970 UTC,
+    // or zero when it never does. `lastActivated` is zero for a timer that
+    // has not fired yet.
+    fn NextElapse(self, now i64, bootTime i64, lastActivated i64) i64 {
+        var best i64 = 0
+        if lastActivated == 0 {
+            if self.OnBootSec > 0 {
+                best = earlier(best, bootTime + self.OnBootSec)
+            }
+            if self.OnActiveSec > 0 {
+                best = earlier(best, bootTime + self.OnActiveSec)
+            }
+        }
+        if lastActivated != 0 && self.OnUnitActiveSec > 0 {
+            best = earlier(best, lastActivated + self.OnUnitActiveSec)
+        }
+        var index = 0
+        while index < self.OnCalendar.Len() {
+            const next = NextCalendar(self.OnCalendar.At(index), floorSeconds(now))
+            best = earlier(best, next * second())
+            index += 1
+        }
+        best
+    }
+}
+
+// Returns whole seconds, rounded toward the past.
+fn floorSeconds(nanoseconds i64) i64 {
+    var seconds = nanoseconds / second()
+    if nanoseconds % second() < 0 {
+        seconds -= 1
+    }
+    seconds
+}

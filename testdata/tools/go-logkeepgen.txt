@@ -1,0 +1,11 @@
+level "6,1234,5678901,-;hello": 6
+level "4,1,2,-;warning": 4
+level "3,1,2,-;error": 3
+level "12,1,2,-;facility one warning": 4
+level "x": 0
+level "": 0
+level "7": 7
+level "15,x": 7
+level ",5": 0
+level "199,1;x": 7
+rotated: kernel.1.log=kernel.0.log kernel.2.log=kernel.1.log kernel.4.log=kernel.3.log labwc.1.log=labwc.0.log labwc.3.log=labwc.2.log

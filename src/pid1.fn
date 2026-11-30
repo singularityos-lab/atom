@@ -1,0 +1,703 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.format
+import std.fs
+import std.io
+import std.text
+import std.time
+
+// What the init was asked on its command line.
+struct InitOptions {
+    // Names the target to boot into.
+    Target String
+    // Tells to run the boot even when not process 1.
+    Force bool
+    // Tells to power off as soon as the target is reached.
+    ExitAfter bool
+    // Names a unit directory that comes before every other.
+    UnitDir String
+    // Tells to search only `UnitDir`.
+    NoDefaults bool
+    // Tells to log every unit as it starts and becomes active.
+    Debug bool
+    // Holds the start timeout of units in nanoseconds; zero keeps it.
+    StartTimeout i64
+    // Holds what is wrong with the command line; empty when nothing is.
+    Problem String
+    // Tells that only the usage was asked for.
+    Help bool
+}
+
+fn initUsage() String {
+    "Usage of init:\n" + "  -debug\n    \tlog per-unit start/active/failed progress\n" +
+        "  -default-start-timeout duration\n    \toverride the default per-unit start timeout\n" +
+        "  -exit-after-target\n" +
+        "    \tpower off as soon as the target is reached (for CI boot tests)\n" +
+        "  -force\n    \trun the boot sequence even when not PID 1\n" + "  -no-default-paths\n" +
+        "    \tsearch only --unit-dir, not the default unit paths\n" +
+        "  -target string\n    \tboot target (default \"default.target\")\n" +
+        "  -unit-dir string\n    \textra unit dir (highest precedence)\n"
+}
+
+// Reads a truth value as the command line writes it: 1 for true, 0 for
+// false, -1 for anything else.
+fn switchValue(value String) i32 {
+    if oneOf(value, "1 t T TRUE true True") return 1
+    if oneOf(value, "0 f F FALSE false False") return 0
+    - 1
+}
+
+fn unitByte(code u64) bool {
+    code != 46 && !digitByte(code)
+}
+
+fn clockUnit(name String) i64 {
+    if name == "ns" return 1
+    if name == "us" || name == "µs" || name == "μs" return 1000
+    if name == "ms" return 1000000
+    if name == "s" return 1000000000
+    if name == "m" return 60000000000
+    if name == "h" return 3600000000000
+    0
+}
+
+// One number with its unit, read from the start of a length of time.
+struct spanPart {
+    // Holds the nanoseconds it stands for.
+    value i64
+    // Holds how many bytes it took; zero when nothing valid was there.
+    width u64
+}
+
+fn readSpanPart(rest String) spanPart {
+    const size = text.ByteLen(rest)
+    var index u64 = 0
+    var whole i64 = 0
+    var fraction i64 = 0
+    var scale i64 = 1
+    var seen = false
+    while index < size && digitByte(bootkit.ByteAt(rest, index)) {
+        whole = whole * 10 + numberOf(bootkit.Slice(rest, index, index + 1))
+        seen = true
+        index += 1
+    }
+    var fractional = index < size && bootkit.ByteAt(rest, index) == 46
+    if fractional {
+        index += 1
+    }
+    while fractional && index < size && digitByte(bootkit.ByteAt(rest, index)) {
+        if scale < 1000000000 {
+            fraction = fraction * 10 + numberOf(bootkit.Slice(rest, index, index + 1))
+            scale *= 10
+        }
+        seen = true
+        index += 1
+    }
+    const start = index
+    while index < size && unitByte(bootkit.ByteAt(rest, index)) {
+        index += 1
+    }
+    const unit = clockUnit(bootkit.Slice(rest, start, index))
+    if !seen || unit == 0 return spanPart { value = 0 width = 0 }
+    spanPart { value = whole * unit + fraction * unit / scale width = index }
+}
+
+// Reads a length of time written as `1h30m`, `2.5s` or `300ms`, in
+// nanoseconds.
+fn clockSpan(value String) Option<i64> {
+    var rest = text.Copy(value)
+    const negative = text.StartsWith(rest, "-")
+    if negative || text.StartsWith(rest, "+") {
+        rest = bootkit.Slice(rest, 1, text.ByteLen(rest))
+    }
+    if rest == "0" return .Some(0)
+    if rest == "" return .None
+    var total i64 = 0
+    while rest != "" {
+        const part = readSpanPart(rest)
+        if part.width == 0 return .None
+        total += part.value
+        rest = bootkit.Slice(rest, part.width, text.ByteLen(rest))
+    }
+    if negative return .Some(-total)
+    .Some(total)
+}
+
+// Reads the command line of the init the way it always was read: options
+// with one or two dashes, a value after `=` or as the next word.
+fn ParseInitOptions(arguments bootkit.Names) InitOptions {
+    const flags = readFlags(
+        arguments,
+        "target unit-dir",
+        "force exit-after-target no-default-paths debug",
+        "default-start-timeout"
+    )
+    var limit i64 = 0
+    const span = clockSpan(flags.Get("default-start-timeout", "0"))
+    match span {
+        Some(found): {
+            limit = found
+        }
+        None: {}
+    }
+    InitOptions {
+        Target = flags.Get("target", "default.target")
+        Force = flags.On("force")
+        ExitAfter = flags.On("exit-after-target")
+        UnitDir = flags.Get("unit-dir", "")
+        NoDefaults = flags.On("no-default-paths")
+        Debug = flags.On("debug")
+        StartTimeout = limit
+        Problem = text.Copy(flags.Problem)
+        Help = flags.Help
+    }
+}
+
+fn copyOptions(options InitOptions) InitOptions {
+    InitOptions {
+        Target = text.Copy(options.Target)
+        Force = options.Force
+        ExitAfter = options.ExitAfter
+        UnitDir = text.Copy(options.UnitDir)
+        NoDefaults = options.NoDefaults
+        Debug = options.Debug
+        StartTimeout = options.StartTimeout
+        Problem = text.Copy(options.Problem)
+        Help = options.Help
+    }
+}
+
+fn kernelCommandLine() String {
+    const line = fs.ReadTextSync("/proc/cmdline", 65536) else {
+        return ""
+    }
+    line
+}
+
+// Returns the value of the first `key=value` word of a command line.
+fn commandLineValue(line String, key String) String {
+    var words = bootkit.NoNames()
+    appendFields(&words, line)
+    const prefix = key + "="
+    var index = 0
+    while index < words.Len() {
+        const word = words.At(index)
+        index += 1
+        if text.StartsWith(word, prefix) {
+            return bootkit.Slice(word, text.ByteLen(prefix), text.ByteLen(word))
+        }
+    }
+    ""
+}
+
+fn wallClock() i64 {
+    const seconds = i64.From(time.Now().Unix()) else {
+        return 0
+    }
+    seconds * 1000000000
+}
+
+// Names a signal the way the logs of the init always did.
+fn signalName(number String) String {
+    if number == "15" return "terminated"
+    if number == "2" return "interrupt"
+    if number == "10" return "user defined signal 1"
+    "signal " + number
+}
+
+// Tells the update daemon whether the system is installed or runs live:
+// the marker is written only when the persistent /var carries its own.
+fn writeInstalledMarker(&log BootLog, source String, marker String) void {
+    if !bootkit.PathExists(source) {
+        log.Line("live/uninstalled: " + source + " absent, OTA inert")
+        return
+    }
+    if !writeReadOnly(marker, "") {
+        log.Line("installed marker " + marker + ": cannot write the file")
+        return
+    }
+    // The marker is an ordinary file; only its presence matters.
+    discard linux.ChangeMode(marker, 420)
+    log.Line("installed system: wrote " + marker)
+}
+
+// Starts a program inside a cgroup to learn whether the kernel lets the
+// init do that at all.
+fn probeCgroups(cgroups Cgroups, program String) String {
+    const group = DefaultSlice() + "/sinit-probe"
+    if !cgroups.Create(group) return "mkdir " + cgroups.Abs(group) + ": cannot create the group"
+    const directory = linux.OpenDirectory(cgroups.Abs(group)) else error {
+        // The group was only made for the probe.
+        discard cgroups.Remove(group)
+        return "open " + cgroups.Abs(group) + ": " + errnoText(error)
+    }
+    var probe = linux.NewProgram(program, program + "\0")
+    probe.Cgroup = directory
+    const started = linux.Start(probe)
+    var problem = ""
+    match started {
+        Ok(process): {
+            // How the probe ends does not matter, only that it started.
+            discard linux.WaitFor(process)
+        }
+        Err(error): {
+            problem = "fork/exec " + program + ": " + errnoText(error)
+        }
+    }
+    linux.CloseDescriptor(directory)
+    // As above.
+    discard cgroups.Remove(group)
+    problem
+}
+
+// Creates the top-level slices, turns the controllers on and learns
+// whether services can be started inside their own groups.
+fn setupCgroups(&log BootLog, &engine Engine) void {
+    const cgroups = NewCgroups()
+    var slices = bootkit.NoNames()
+    appendFields(&slices, "system.slice user.slice machine.slice")
+    var index = 0
+    while index < slices.Len() {
+        if !cgroups.Create(slices.At(index)) {
+            log.Line("cgroup " + slices.At(index) + ": cannot create the group")
+        }
+        index += 1
+    }
+    if !bootkit.PathExists(cgroups.Abs("cgroup.controllers")) return
+    var controllers = bootkit.NoNames()
+    appendFields(&controllers, "cpu io memory pids")
+    index = 0
+    while index < controllers.Len() {
+        if !cgroups.EnableControllers("", controllers.At(index)) {
+            log.Line("cgroup controller " + controllers.At(index) + ": cannot turn it on")
+        }
+        index += 1
+    }
+    const problem = probeCgroups(cgroups, "/bin/true")
+    if problem != "" {
+        log.Line("cgroup: services stay in the root cgroup: " + problem)
+        return
+    }
+    engine.Cgroups = cgroups
+    engine.CgroupsOn = true
+}
+
+fn bootLoader(options InitOptions) Loader {
+    var paths = bootkit.NoNames()
+    if options.UnitDir != "" {
+        paths.Append(text.Copy(options.UnitDir))
+    }
+    if !options.NoDefaults {
+        appendAll(&paths, DefaultSearchPath())
+    }
+    var loader = NewLoader()
+    loader.Paths = paths
+    loader
+}
+
+// Gives the operator a shell on the console when the boot cannot even
+// begin, and powers off when no shell can be had either.
+fn emergency(&log BootLog, exitAfter bool) i32 {
+    log.Line("emergency: cannot build the boot transaction; starting a rescue shell")
+    if exitAfter return PowerOff(&log)
+    var fails = 0
+    while fails < 5 {
+        const ran = linux.RunAttached("/bin/sh", "/bin/sh\0")
+        var problem = ""
+        match ran {
+            Ok(status): {
+                if status != 0 {
+                    problem = "exit status " + format.I32(status)
+                }
+            }
+            Err(error): {
+                problem = "fork/exec /bin/sh: " + errnoText(error)
+            }
+        }
+        if problem == "" {
+            fails = 0
+        } else {
+            log.Line("emergency shell: " + problem)
+            fails += 1
+            linux.Pause(1000)
+        }
+    }
+    PowerOff(&log)
+}
+
+// Everything the init keeps while the machine is up.
+struct initState {
+    options InitOptions
+    target String
+    debug bool
+    line String
+    log BootLog
+    control Control
+    sealed SealedRecorder
+    watchdog Watchdog
+    kernel KernelLog
+    guard MemoryGuard
+    schedule TimerSchedule
+    // Tells where the boot is: `starting`, `up` or `stopping`.
+    phase String
+    // Holds the signal that asked to shut down.
+    signal String
+    started i64
+    units i32
+    // Holds the exit status once the init is over; negative until then.
+    result i32
+
+    fn powerDown(&self) void {
+        self.log.Line("sync")
+        linux.Sync()
+        if self.signal == "2" {
+            self.result = Reboot(&self.log)
+        } else {
+            self.result = PowerOff(&self.log)
+        }
+    }
+
+    fn beginStop(&self, &manager Manager) void {
+        self.phase = "stopping"
+        self.log.Line("stopping " + self.target)
+        manager.StopTarget("halt", self.target)
+        manager.Engine.SetAlarm("stop-deadline", clock() + 30000000000)
+    }
+
+    fn signalled(&self, &manager Manager, number String) void {
+        if self.phase == "stopping" return
+        self.signal = text.Copy(number)
+        if self.phase == "starting" {
+            self.log.Line(
+                "got signal " + signalName(number) + " while starting " + self.target +
+                ", shutting down"
+            )
+            self.sealed.Log("shutdown", "2")
+        } else {
+            self.log.Line("got signal " + signalName(number) + ", shutting down")
+            if number == "2" {
+                self.sealed.Log("shutdown", "1")
+            } else {
+                self.sealed.Log("shutdown", "0")
+            }
+        }
+        self.beginStop(&manager)
+    }
+
+    fn runTimers(&self, &manager Manager) void {
+        const now = wallClock()
+        const due = self.schedule.Due(now)
+        var index = 0
+        while index < due.Len() {
+            const name = due.At(index)
+            manager.StartUnit("timer " + name, self.schedule.UnitOf(name))
+            self.schedule.Fired(name, now)
+            index += 1
+        }
+        if due.Len() > 0 {
+            manager.Engine.SetAlarm("timers", clock())
+            return
+        }
+        const next = self.schedule.Next(now)
+        if next != 0 {
+            manager.Engine.SetAlarm("timers", clock() + next - now)
+        }
+    }
+
+    fn reached(&self, &manager Manager, problem String) void {
+        if problem != "" {
+            self.log.Line("ERROR starting " + self.target + ": " + problem)
+        }
+        const took = (clock() - self.started + 500000) / 1000000
+        self.log.Line("reached " + self.target + " in " + spanText(took * 1000000))
+        self.sealed.Log("target", format.I64(took) + " " + format.I32(self.units))
+        self.phase = "up"
+        if self.watchdog.Seconds == 0 {
+            self.log.Line("hardware watchdog disabled (sinit.watchdog=0)")
+        } else {
+            manager.Engine.SetAlarm("watchdog", clock())
+        }
+        const records = self.kernel.Start(&self.log, manager.Engine.Accounts)
+        if records >= 0 {
+            manager.Engine.Watch(records, "kmsg")
+        }
+        if commandLineValue(self.line, "sinit.memguard") == "0" {
+            self.log.Line("memory guard disabled (sinit.memguard=0)")
+        } else {
+            const pressure = self.guard.Start(&self.log)
+            if pressure >= 0 {
+                manager.Engine.WatchUrgent(pressure, "memguard")
+            }
+        }
+        if self.options.ExitAfter {
+            self.log.Line("exit-after-target set: shutting down")
+            self.signal = "15"
+            self.beginStop(&manager)
+            return
+        }
+        const loader = bootLoader(self.options)
+        const timers = manager.TimerUnits()
+        var index = 0
+        while index < timers.Len() {
+            const loaded = loader.Load(timers.At(index))
+            match loaded {
+                Ok(file): self.schedule.Add(TimerOf(file))
+                Err(reason): {}
+            }
+            index += 1
+        }
+        if self.schedule.Any() {
+            self.runTimers(&manager)
+        }
+        manager.Engine.SetAlarm("sealed", clock() + 30000000000)
+    }
+
+    fn alarm(&self, &manager Manager, tag String) void {
+        if tag == "watchdog" {
+            const wait = self.watchdog.Tick(&self.log)
+            manager.Engine.SetAlarm("watchdog", clock() + wait)
+        }
+        if tag == "memguard" && self.guard.Look(&self.log) {
+            manager.Engine.SetAlarm("memguard", clock() + 100000000)
+        }
+        if tag == "sealed" {
+            self.sealed.Flush()
+            manager.Engine.SetAlarm("sealed", clock() + 30000000000)
+        }
+        if tag == "timers" {
+            self.runTimers(&manager)
+        }
+        if tag == "control" {
+            self.control.Expire(&manager)
+        }
+        if tag == "stop-deadline" && self.phase == "stopping" {
+            self.log.Line("stop did not finish in 30s, forcing shutdown")
+            self.powerDown()
+        }
+    }
+
+    fn ready(&self, &manager Manager, tag String, descriptor i32) void {
+        if self.control.Ready(&manager, tag, descriptor) return
+        if tag == "kmsg" && !self.kernel.Ready(&self.log) {
+            manager.Engine.Forget(descriptor)
+            self.kernel.Stop()
+        }
+        if tag == "memguard" && self.guard.Woke() {
+            manager.Engine.SetAlarm("memguard", clock() + 100000000)
+        }
+    }
+
+    fn finished(&self, &manager Manager, tag String, problem String) void {
+        if self.control.Finished(&manager, tag, problem) return
+        if tag == "boot" && self.phase == "starting" {
+            self.reached(&manager, problem)
+            return
+        }
+        if tag == "halt" && self.phase == "stopping" {
+            self.powerDown()
+            return
+        }
+        if text.StartsWith(tag, "timer ") && problem != "" {
+            const name = afterFirstWord(tag)
+            self.log.Line("timer " + name + ": activate " + self.schedule.UnitOf(name) + ": " +
+                problem)
+        }
+    }
+
+    fn handle(&self, &manager Manager, event EngineEvent) void {
+        if event.Kind == "ready" {
+            self.ready(&manager, event.Unit, descriptorOf(event.Detail))
+        }
+        if event.Kind == "alarm" {
+            self.alarm(&manager, event.Unit)
+        }
+        if event.Kind == "finished" {
+            self.finished(&manager, event.Unit, event.Detail)
+        }
+        if event.Kind == "signal" {
+            self.signalled(&manager, event.Detail)
+        }
+        if event.Kind == "error" {
+            self.log.Line("unit " + event.Unit + " failed: " + event.Detail)
+        }
+        if event.Kind == "stopped" {
+            self.log.Line("stopped " + event.Unit + " (" + event.Detail + ")")
+        }
+        if event.Kind == "starting" && self.debug {
+            self.log.Line("starting " + event.Unit)
+        }
+        if event.Kind == "active" && self.debug {
+            self.log.Line("active " + event.Unit)
+        }
+        if event.Kind == "failed" {
+            self.sealed.UnitFailed(event.Unit, exitOfText(event.Detail))
+        }
+        if event.Kind == "restarted" {
+            self.sealed.UnitRestarted(event.Unit, numberOf(event.Detail))
+        }
+    }
+
+    // Runs until the machine is asked to go down and has been brought
+    // down, or could not be.
+    fn run(&self, &manager Manager) i32 {
+        while self.result < 0 {
+            manager.Step(-1)
+            var more = true
+            while more && self.result < 0 {
+                const event = manager.NextEvent()
+                more = event.Any()
+                if more {
+                    self.handle(&manager, event)
+                }
+            }
+            const deadline = self.control.NextDeadline()
+            if deadline != 0 {
+                manager.Engine.SetAlarm("control", deadline)
+            } else {
+                manager.Engine.CancelAlarm("control")
+            }
+        }
+        self.result
+    }
+}
+
+// Boots the machine: mounts what the kernel offers, starts the target and
+// everything it pulls in, then keeps the system running until it is asked
+// to power off or restart.
+fn Boot(options InitOptions) i32 {
+    var log = NewBootLog()
+    log.Quiet = commandLineHas(kernelCommandLine(), "quiet")
+    // A kernel that keeps the key combination to itself restarts at once;
+    // the init cannot do better than ask.
+    discard linux.KeepCtrlAltDel()
+    const created = NewEngine("15 2 10") else reason {
+        log.Line("FATAL: " + reason)
+        return emergency(&log, options.ExitAfter)
+    }
+    var engine = created
+    MountProc(&log)
+    const line = kernelCommandLine()
+    const target = ResolveTarget(options.Target, line)
+    const debug = options.Debug || commandLineHas(line, "sinit.debug=1") ||
+        commandLineHas(line, "atom.debug=1")
+    if options.StartTimeout > 0 {
+        engine.DefaultStartTimeout = options.StartTimeout
+    }
+    var asked = commandLineValue(line, "sinit.default-start-timeout")
+    if asked == "" {
+        asked = commandLineValue(line, "atom.default-start-timeout")
+    }
+    if asked != "" {
+        const span = ParseTimeSpan(asked)
+        match span {
+            Some(found): {
+                if found > 0 {
+                    engine.DefaultStartTimeout = found
+                    log.Line("default start timeout = " + spanText(found) + " (from cmdline)")
+                }
+            }
+            None: {}
+        }
+    }
+    log.Line("booting, target=" + target)
+    MountAPIFilesystems(&log)
+    log.Open()
+    writeInstalledMarker(&log, "/var/.atom-var", "/run/atom/installed")
+    setupCgroups(&log, &engine)
+    SeedMachineID(&log, "/etc/machine-id", "/run/machine-id")
+    engine.Units = bootLoader(options)
+    engine.HasUnits = true
+    const disks = NewCgroups().EnableIOCost("/sys/block")
+    if disks.Len() > 0 {
+        log.Line("io cost enabled on " + joinNames(disks))
+    }
+    engine.PrepareSlices("system.slice user.slice background.slice")
+    engine.LogsOn = true
+    var manager = NewManager($engine, bootLoader(options))
+    manager.Build(target)
+    const missing = manager.Missing()
+    if missing.Len() > 0 {
+        log.Line("not found (enabled but no unit file), skipped: " + joinNames(missing))
+    }
+    var control = NewControl()
+    control.Forced = options.Force
+    const listening = control.Listen(&manager, DefaultControlSocket())
+    match listening {
+        Ok: log.Line("control socket at " + DefaultControlSocket())
+        Err(reason): log.Line("control socket: " + reason)
+    }
+    const group = manager.Engine.Accounts.GroupNamed("singularity-session")
+    match group {
+        None: {
+            log.Line(
+                "sdb control socket: look up singularity-session group: " +
+                "group: unknown group singularity-session"
+            )
+        }
+        Some(id): {
+            control.Sdb.GroupID = id
+            const session = control.ListenSDB(&manager, DefaultSDBSocket())
+            match session {
+                Ok: log.Line("sdb control socket at " + DefaultSDBSocket())
+                Err(reason): log.Line("sdb control socket: " + reason)
+            }
+        }
+    }
+    var sealed = NewSealedRecorder()
+    sealed.Log("start", "")
+    const plan = manager.Plan(target)
+    log.Line(
+        "transaction: " + format.I32(plan.Units.Len()) + " units, " +
+        format.I32(plan.Layers.Len()) +
+        " layers"
+    )
+    var state = initState {
+        options = copyOptions(options)
+        target = text.Copy(target)
+        debug = debug
+        line = text.Copy(line)
+        log = log
+        control = control
+        sealed = sealed
+        watchdog = NewWatchdog(WatchdogTimeout(line))
+        kernel = NewKernelLog()
+        guard = NewMemoryGuard()
+        schedule = NewTimerSchedule(wallClock())
+        phase = "starting"
+        signal = ""
+        started = clock()
+        units = plan.Units.Len()
+        result = -1
+    }
+    manager.StartTarget("boot", target)
+    const status = state.run(&manager)
+    state.control.Close(&manager)
+    status
+}
+
+// Runs the init from its command line. It refuses to be anything but
+// process 1 unless forced, so that it cannot take a running system down by
+// mistake.
+fn InitMain(arguments bootkit.Names) i32 {
+    const options = ParseInitOptions(arguments)
+    if options.Help {
+        // Nothing can be done about a standard error that is closed.
+        discard io.WriteStderrText(initUsage())
+        return 2
+    }
+    if options.Problem != "" {
+        // As above.
+        discard io.WriteStderrText(options.Problem + "\n" + initUsage())
+        return 2
+    }
+    if linux.Process() != 1 && !options.Force {
+        // As above.
+        discard io.WriteStderrText(
+            "atom init: refusing to run as init: not PID 1 (use --force only in a VM/test)\n"
+        )
+        return 1
+    }
+    Boot(options)
+}

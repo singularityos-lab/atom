@@ -1,0 +1,125 @@
+package sinty.atom
+
+import bootkit
+import std.env
+import std.format
+import std.fs
+import std.text
+
+fn calendarLines(spec String) String {
+    var moments = bootkit.NoNames()
+    appendFields(
+        &moments,
+        "0 1700000000 1711846799 1711846801 1711839599 1729994400 1729990790 1735689599 " +
+        "1735689600 1709164800 1706745599 1711929600 1798675200"
+    )
+    var out = ""
+    var index = 0
+    while index < moments.Len() {
+        const now = numberOf(moments.At(index))
+        out += "cal " + quote(spec) + " " + format.I64(now) + " " +
+            format.I64(NextCalendar(spec, now)) + "\n"
+        index += 1
+    }
+    out
+}
+
+fn testTimer(name String) Timer {
+    Timer {
+        Name = name + ""
+        Unit = ""
+        OnBootSec = 0
+        OnActiveSec = 0
+        OnUnitActiveSec = 0
+        OnUnitInactiveSec = 0
+        OnCalendar = bootkit.NoNames()
+        Persistent = false
+        RandomizedDelay = 0
+    }
+}
+
+fn elapseLines(timer Timer) String {
+    const boot i64 = 1700000000000000000
+    var out = ""
+    var step = 0
+    while step < 6 {
+        var now = boot
+        if step / 2 == 1 {
+            now = boot + 5000000000
+        }
+        if step / 2 == 2 {
+            now = boot + 10800500000000
+        }
+        var last i64 = 0
+        if step % 2 == 1 {
+            last = boot + 20000000000
+        }
+        out += "elapse " + timer.Name + " " + format.I64(now) + " " + format.I64(last) + " " +
+            format.I64(timer.NextElapse(now, boot, last)) + "\n"
+        step += 1
+    }
+    out
+}
+
+test "calendar expressions and timers elapse when the reference says" {
+    var zone = "UTC"
+    const configured = env.Get("TZ")
+    match configured {
+        Ok(found): match found {
+            Some(value): {
+                if value != "" {
+                    zone = replaced(value, "/", "-")
+                }
+            }
+            None: {}
+        }
+        Err(error): {}
+    }
+    const wanted = fs.ReadTextSync("testdata/units/out/timers-" + zone + ".txt", 4194304) else {
+        panic("no reference for this time zone")
+    }
+    var out = calendarLines("minutely") + calendarLines("hourly") + calendarLines("daily") +
+        calendarLines("midnight") + calendarLines("weekly") + calendarLines("monthly") +
+        calendarLines("yearly") + calendarLines("annually") + calendarLines("DAILY") +
+        calendarLines(" hourly ") + calendarLines("*-*-* 03:30:00") +
+        calendarLines("*-*-* 03:30") + calendarLines("*-*-* 23:59:59") +
+        calendarLines("*-*-* 00:00:00") + calendarLines("*-*-* 02:30:00") +
+        calendarLines("Mon *-*-* 06:00:00") + calendarLines("sunday *-*-* 12:00") +
+        calendarLines("Sat *-*-* 00:00:00") + calendarLines("Fri *-*-* 18:15:30") +
+        calendarLines("Xyz *-*-* 06:00:00") + calendarLines("*-*-* 24:00:00") +
+        calendarLines("*-*-* 12:60") + calendarLines("*-*-* 1:2:3") +
+        calendarLines("2026-01-01 00:00:00") + calendarLines("*-*-* a:b") +
+        calendarLines("*-*-*") + calendarLines("") + calendarLines("Mon 06:00") +
+        calendarLines("Mon *-*-* 06:00:00 extra") + calendarLines("*-*-* 12")
+    var boot = testTimer("boot")
+    boot.OnBootSec = 90000000000
+    var active = testTimer("active")
+    active.OnActiveSec = 30000000000
+    active.OnBootSec = 90000000000
+    var repeat = testTimer("repeat")
+    repeat.OnBootSec = 10000000000
+    repeat.OnUnitActiveSec = 3600000000000
+    var calendar = testTimer("cal")
+    calendar.OnCalendar.Append("daily")
+    calendar.OnCalendar.Append("*-*-* 03:30:00")
+    var mixed = testTimer("mixed")
+    mixed.OnBootSec = 100000000000000
+    mixed.OnCalendar.Append("hourly")
+    mixed.OnCalendar.Append("bogus")
+    var inactive = testTimer("inactive")
+    inactive.OnUnitInactiveSec = 60000000000
+    out += elapseLines(boot) + elapseLines(active) + elapseLines(repeat) + elapseLines(calendar) +
+        elapseLines(mixed) + elapseLines(testTimer("none")) + elapseLines(inactive)
+    const keep = env.Get("ATOM_TIMER_OUT")
+    match keep {
+        Ok(found): match found {
+            Some(path): {
+                discard bootkit.WritesText(path, out)
+            }
+            None: {}
+        }
+        Err(error): {}
+    }
+    expect(text.ByteLen(out) > 1000)
+    expect(out == wanted)
+}

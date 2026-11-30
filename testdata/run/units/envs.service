@@ -1,0 +1,8 @@
+[Service]
+Type=oneshot
+Environment=A=1 B=2
+Environment=A=3 "C=two words"
+EnvironmentFile=%t/envs.env
+EnvironmentFile=-%t/missing.env
+WorkingDirectory=/
+ExecStart=/bin/sh -c 'env | grep -v ^PWD= | grep -v ^OLDPWD= | grep -v ^SHLVL= | grep -v ^_= | sort >> %t/%p.log; pwd >> %t/%p.log'

@@ -1,0 +1,155 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.env
+import std.format
+import std.fs
+import std.text
+
+fn loaderScratch() String {
+    const configured = env.Get("TMPDIR") else {
+        return "/tmp"
+    }
+    match configured {
+        None: "/tmp"
+        Some(path): text.Copy(path)
+    }
+}
+
+// Creates every directory on the way to a path below a root.
+fn makeParents(root String, path String) void {
+    var index = text.ByteLen(root) + 1
+    while index < text.ByteLen(path) {
+        if bootkit.ByteAt(path, index) == 47 {
+            discard fs.CreateDirectory(bootkit.Slice(path, 0, index))
+        }
+        index += 1
+    }
+}
+
+fn withNewlines(value String) String {
+    var out = ""
+    var start u64 = 0
+    var index u64 = 0
+    const size = text.ByteLen(value)
+    while index + 1 < size {
+        if bootkit.ByteAt(value, index) == 92 && bootkit.ByteAt(value, index + 1) == 110 {
+            out += bootkit.Slice(value, start, index) + "\n"
+            index += 2
+            start = index
+            continue
+        }
+        index += 1
+    }
+    out + bootkit.Slice(value, start, size)
+}
+
+// Builds the tree a specification describes: `F path|content` for a file
+// and `L path|target` for a symbolic link.
+fn buildTree(root String, specification String) void {
+    var lines = bootkit.NoNames()
+    var start u64 = 0
+    var index u64 = 0
+    const size = text.ByteLen(specification)
+    while index < size {
+        if bootkit.ByteAt(specification, index) == 10 {
+            lines.Append(bootkit.Slice(specification, start, index))
+            start = index + 1
+        }
+        index += 1
+    }
+    var line = 0
+    while line < lines.Len() {
+        const entry = lines.At(line)
+        line += 1
+        const bar = firstIndex(entry, 124)
+        if bar < 3 continue
+        const at = u64.From(bar) else {
+            continue
+        }
+        const path = root + "/" + bootkit.Slice(entry, 2, at)
+        const rest = bootkit.Slice(entry, at + 1, text.ByteLen(entry))
+        makeParents(root, path)
+        if bootkit.ByteAt(entry, 0) == 76 {
+            linux.SymbolicLink(rest, path) else {
+                panic("cannot create a link of the tree")
+            }
+            continue
+        }
+        expect(bootkit.WritesText(path, withNewlines(rest)))
+    }
+}
+
+fn loadedLines(loader Loader, root String, pass i32, name String) String {
+    const head = "== " + format.I32(pass) + " " + name + "\n"
+    const loaded = loader.Load(name)
+    match loaded {
+        Err(reason): head + "error\n"
+        Ok(unit): {
+            var path = text.Copy(unit.Path)
+            if text.StartsWith(path, root) {
+                path = bootkit.Slice(path, text.ByteLen(root), text.ByteLen(path))
+            }
+            head + "path=" + path + "\n" + unit.Dump()
+        }
+    }
+}
+
+fn enabledLine(loader Loader, name String) String {
+    const enabled = loader.EnabledDeps(name)
+    "enabled " + name + " wants=" + quotedList(enabled.Wants) + " requires=" +
+        quotedList(enabled.Requires) + "\n"
+}
+
+fn loaderPass(root String, pass i32, identity Specifiers) String {
+    var paths = bootkit.NoNames()
+    paths.Append(root + "/hi")
+    paths.Append(root + "/lo")
+    const loader = Loader { Paths = paths Identity = identity.Clone() }
+    loadedLines(loader, root, pass, "demo.service") + loadedLines(loader, root, pass, "x.service") +
+        loadedLines(loader, root, pass, "realname.service") +
+        loadedLines(loader, root, pass, "alias.service") +
+        loadedLines(loader, root, pass, "masked.service") +
+        loadedLines(loader, root, pass, "getty@tty1.service") +
+        loadedLines(loader, root, pass, "getty@tty2.service") +
+        loadedLines(loader, root, pass, "getty@.service") +
+        loadedLines(loader, root, pass, "none.service") +
+        loadedLines(loader, root, pass, "absent.service") +
+        loadedLines(loader, root, pass, "multi-user.target") +
+        loadedLines(loader, root, pass, "default.target") +
+        loadedLines(loader, root, pass, "ident.service") +
+        loadedLines(loader, root, pass, "selfy.service") +
+        loadedLines(loader, root, pass, "dangling.service") +
+        loadedLines(loader, root, pass, "esc@dev-disk\\x2dby\\x2dlabel-x.service") +
+        loadedLines(loader, root, pass, "noext") + loadedLines(loader, root, pass, "@.service") +
+        enabledLine(loader, "multi-user.target") + enabledLine(loader, "default.target") +
+        enabledLine(loader, "absent.target") + enabledLine(loader, "selfy.service")
+}
+
+test "units load with aliases, masks, templates and drop-ins as the reference does" {
+    const wanted = fs.ReadTextSync("testdata/units/out/loader.txt", 4194304) else {
+        panic("no reference")
+    }
+    const specification = fs.ReadTextSync("testdata/units/tree.txt", 65536) else {
+        panic("no tree")
+    }
+    const root = fs.CreateTempDirectory(loaderScratch(), "atom-units-") else {
+        panic("cannot create a directory")
+    }
+    buildTree(root, specification)
+    var identity = NoSpecifiers()
+    identity.Machine = "mid"
+    identity.Boot = "bid"
+    identity.Host = "box"
+    identity.Home = "/home/u"
+    identity.User = "u"
+    identity.UserID = "1000"
+    identity.RuntimeDir = "/run/user/1000"
+    const out = loaderPass(root, 0, NoSpecifiers()) + loaderPass(root, 1, identity)
+    fs.RemoveTree(root, 256, 16) else {
+        panic("cannot remove the tree")
+    }
+    expect(out == wanted)
+    expect(NewLoader().Paths.Len() == 7)
+}

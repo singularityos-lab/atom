@@ -1,0 +1,503 @@
+== atom-boot-success.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/libexec/atomd" "boot-success"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/libexec/atomd
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== atom-e2e.service
+kind=oneshot restart=no remain=true notify=main
+conditions=["/etc/atom/dev.enabled"] env=[] envfiles=[]
+start: ["/bin/sh" "-c" "M=$(grep -oE \"atom[.]e2e=[a-z0-9]+\" /proc/cmdline | head -1 | cut -d= -f2); case \"$M\" in 1) /usr/libexec/atom-e2e-harness >/dev/ttyS0 2>&1;; integ) /usr/libexec/atom-e2e-integ >/dev/ttyS0 2>&1;; esac"] ignore=true argv0=false full=false elevated=false noenv=false path=/bin/sh
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== atom-fscrypt-de.service
+kind=oneshot restart=no remain=true notify=main
+conditions=["/var/lib/sinty/device.pub"] env=[] envfiles=[]
+start: ["/bin/sh" "-c" "mkdir -p /run/atom 2>/dev/null; /usr/bin/sintykey unlock-device --mount /var 2>/run/atom/.crypto-de.err; rc=$?; if [ $rc -ne 0 ]; then { echo \"atom-fscrypt-de: device-key unlock FAILED rc=$rc ($(date 2>/dev/null))\"; echo \"--- sintykey stderr ---\"; cat /run/atom/.crypto-de.err 2>/dev/null; } > /run/atom/crypto-error.txt 2>/dev/null; chmod 0644 /run/atom/crypto-error.txt 2>/dev/null; fi; rm -f /run/atom/.crypto-de.err 2>/dev/null; exit $rc"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/sh
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== atom-hostname-setup.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/bin/atom-hostname-setup"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/atom-hostname-setup
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== atom-recovery.service
+kind=simple restart=always remain=false notify=main
+conditions=["/usr/bin/atom-recovery" "/var/.atom-var"] env=[] envfiles=[]
+startpre: ["/usr/libexec/sinty-policy-setup"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/libexec/sinty-policy-setup
+start: ["/usr/bin/atom-recovery" "--mode" "serve" "--runtime" "--socket-group" "sinty-policy" "--root-pub" "/etc/atom-fw-root.pub"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/atom-recovery
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=1000000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== atom-vconsole-setup.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/bin/atom-vconsole-setup"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/atom-vconsole-setup
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== bluetooth.service
+kind=dbus restart=no remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/libexec/bluetooth/bluetoothd"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/libexec/bluetooth/bluetoothd
+workdir= pidfile= bus=org.bluez user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== chrony.service
+kind=simple restart=always remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/bin/sh" "-c" "mkdir -p /var/lib/chrony /var/log/chrony /run/chrony && chown chrony:chrony /var/lib/chrony /var/log/chrony /run/chrony && exec /usr/sbin/chronyd -n"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/sh
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=2000000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== crlf.service
+kind=simple restart=no remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/bin/true"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/true
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== dbus.service
+kind=dbus restart=on-failure remain=false notify=main
+conditions=[] env=[] envfiles=[]
+startpre: ["/bin/sh" "-c" "mkdir -p /run/dbus"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/sh
+start: ["/usr/bin/dbus-daemon" "--config-file=system.conf" "--nofork" "--nopidfile" "--syslog-only"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/dbus-daemon
+workdir=/usr/share/dbus-1 pidfile= bus=org.freedesktop.DBus user= group= runtime=["dbus"] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== diag-console.service
+kind=simple restart=always remain=false notify=main
+conditions=["/etc/atom/dev.enabled"] env=[] envfiles=[]
+start: ["/bin/sh" "-c" "stty sane </dev/tty1 2>/dev/null; exec /bin/sh -i <>/dev/tty1 1>&0 2>&1"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/sh
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=2000000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== firmware-probe.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/bin/firmware-probe"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/firmware-probe
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== modules-load.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/sbin/modprobe" "i915"] ignore=true argv0=false full=false elevated=false noenv=false path=/sbin/modprobe
+start: ["/sbin/modprobe" "iwlwifi"] ignore=true argv0=false full=false elevated=false noenv=false path=/sbin/modprobe
+start: ["/sbin/modprobe" "snd_hda_intel"] ignore=true argv0=false full=false elevated=false noenv=false path=/sbin/modprobe
+start: ["/sbin/modprobe" "btusb"] ignore=true argv0=false full=false elevated=false noenv=false path=/sbin/modprobe
+start: ["/sbin/modprobe" "kvm_intel"] ignore=true argv0=false full=false elevated=false noenv=false path=/sbin/modprobe
+start: ["/sbin/modprobe" "kvm_amd"] ignore=true argv0=false full=false elevated=false noenv=false path=/sbin/modprobe
+start: ["/bin/sh" "-c" "cat /etc/modules-load.d/*.conf /usr/lib/modules-load.d/*.conf 2>/dev/null | sed -e \"s/#.*//\" -e \"s/;.*//\" | xargs -r -n1 /sbin/modprobe -q"] ignore=true argv0=false full=false elevated=false noenv=false path=/bin/sh
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== nvidia-driver-activate.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/bin/nvidia-driver-activate"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/nvidia-driver-activate
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== odd@.service
+kind=simple restart=on-failure remain=true notify=main
+conditions=[] env=["A=1" "\"B=two" "words\"" "C=3"] envfiles=[]
+start: ["/usr/bin/odd" "--file" "%f" "--name" "%N" "--inst" "%I" "--last"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/odd
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=90000000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=true nice=true/-5 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== polkit.service
+kind=simple restart=on-failure remain=false notify=main
+conditions=["/usr/lib/polkit-1/polkitd"] env=[] envfiles=[]
+start: ["/usr/lib/polkit-1/polkitd" "--no-debug"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/lib/polkit-1/polkitd
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== root-vt.service
+kind=simple restart=always remain=false notify=main
+conditions=["/etc/atom/dev.enabled"] env=[] envfiles=[]
+start: ["/bin/sh" "-c" "stty sane </dev/tty2 2>/dev/null; exec /bin/sh -i <>/dev/tty2 1>&0 2>&1"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/sh
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=2000000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sealedlogd.service
+kind=simple restart=always remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/libexec/sealedlogd" "serve"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/libexec/sealedlogd
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=2000000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== singularity-boot-splash.service
+kind=simple restart=no remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/bin/singularity-boot-splash-launch"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/singularity-boot-splash-launch
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== singularity-compositor.service
+kind=notify restart=always remain=false notify=main
+conditions=["/run/atom/installed"] env=[] envfiles=[]
+start: ["/usr/bin/singularity-compositor"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/singularity-compositor
+workdir= pidfile= bus= user=greeter group=singularity-session runtime=["singularity"] state=[] dir=/run/atom
+restartsec=1000000000 interval=10000000000 burst=5 watchdog=30000000000 timeout=0
+sched set=true nice=true/-10 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=1000 tasks= iow=0
+== singularity-logcollect.service
+kind=simple restart=on-failure remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/bin/singularity-logcollect"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/singularity-logcollect
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=2000000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== singularity-render-setup.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/bin/singularity-render-setup"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/singularity-render-setup
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-device-late.service
+kind=simple restart=no remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/bin/sinty-device-profile" "late"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/sinty-device-profile
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-device-profile.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/bin/sinty-device-profile" "apply"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/sinty-device-profile
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-device-setup.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/bin/sinty-device-profile" "setup"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/sinty-device-profile
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-gpu-driver.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/bin/sinty-gpu-driver" "sync"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/sinty-gpu-driver
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-logkeep.service
+kind=simple restart=always remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/lib/sinit/sinit" "logkeep"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/lib/sinit/sinit
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=2000000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-loopback.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/bin/ip" "link" "set" "lo" "up"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/ip
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-modem-recovery.service
+kind=dbus restart=on-failure remain=false notify=main
+conditions=["/run/sinty/modem.conf"] env=["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"] envfiles=[]
+start: ["/usr/bin/sinty-modemd" "recovery"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/sinty-modemd
+workdir= pidfile= bus=dev.sinty.Modem1 user= group= runtime=[] state=[] dir=/run/atom
+restartsec=5000000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-modem-stack.service
+kind=notify restart=no remain=false notify=main
+conditions=["/run/sinty/modem.conf"] env=[] envfiles=[]
+start: ["/usr/bin/sinty-modemd" "stack"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/sinty-modemd
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=300000000000
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-modemd.service
+kind=dbus restart=on-failure remain=false notify=main
+conditions=["/run/sinty/modem.conf"] env=["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"] envfiles=[]
+start: ["/usr/bin/sinty-modemd"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/sinty-modemd
+workdir= pidfile= bus=org.freedesktop.ModemManager1 user= group= runtime=[] state=[] dir=/run/atom
+restartsec=5000000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-nm.service
+kind=dbus restart=on-failure remain=false notify=main
+conditions=[] env=["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"] envfiles=[]
+start: ["/usr/bin/sinty-nmd"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/sinty-nmd
+workdir= pidfile= bus=org.freedesktop.NetworkManager user= group= runtime=[] state=[] dir=/run/atom
+restartsec=1000000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-pind.service
+kind=simple restart=always remain=false notify=main
+conditions=["/usr/libexec/sinty-pind"] env=[] envfiles=[]
+start: ["/usr/libexec/sinty-pind"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/libexec/sinty-pind
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-pstore.service
+kind=oneshot restart=no remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/libexec/sinty-pstore-save"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/libexec/sinty-pstore-save
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-recoverd.service
+kind=simple restart=always remain=false notify=main
+conditions=["/usr/libexec/sinty-recoverd"] env=[] envfiles=[]
+start: ["/usr/libexec/sinty-recoverd"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/libexec/sinty-recoverd
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-rundir.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/bin/sintykey" "mkdirs"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/sintykey
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-sysctl.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/sbin/sysctl" "-q" "--system"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/sbin/sysctl
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-tier.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/bin/sintykey" "tier"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/sintykey
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-var-run.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/libexec/sinty-var-run"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/libexec/sinty-var-run
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-writeback.service
+kind=oneshot restart=no remain=true notify=main
+conditions=["/proc/sys/vm/dirty_bytes"] env=[] envfiles=[]
+start: ["/bin/sh" "-c" "echo 33554432 > /proc/sys/vm/dirty_background_bytes; echo 134217728 > /proc/sys/vm/dirty_bytes"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/sh
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== sinty-zram-setup.service
+kind=oneshot restart=no remain=true notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/bin/sinty-zram-setup"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/bin/sinty-zram-setup
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== six-bridge-cancel.service
+kind=oneshot restart=no remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/libexec/six-bridge-ota" "cancel"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/libexec/six-bridge-ota
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== six-bridge.service
+kind=simple restart=no remain=false notify=main
+conditions=["/var/lib/six-bridge/enabled" "/etc/six-bridge/manifest.url"] env=[] envfiles=[]
+start: ["/usr/libexec/six-bridge-ota" "stage"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/libexec/six-bridge-ota
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== wpa_supplicant.service
+kind=simple restart=on-failure remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/usr/sbin/wpa_supplicant" "-u"] ignore=false argv0=false full=false elevated=false noenv=false path=/usr/sbin/wpa_supplicant
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=2000000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== bad01.service
+kind=simple restart=no remain=false notify=main
+conditions=[] env=[] envfiles=[]
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== bad02.service
+error: ExecStart: empty exec command
+== bad03.service
+error: ExecStart: unterminated single quote
+== bad04.service
+error: ExecStartPre: unterminated double quote
+== bad05.service
+kind=simple restart=no remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/bin/ok"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/ok
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== bad06.service
+error: ExecStopPost: empty exec command
+== bad07.service
+error: ExecStartPost: empty exec command
+== bad08.service
+error: Nice=20: want -20..19
+== bad09.service
+error: Nice=abc: want -20..19
+== bad10.service
+error: Nice=-21: want -20..19
+== bad11.service
+error: CPUSchedulingPolicy=weird: unknown policy
+== bad12.service
+error: CPUSchedulingPriority=0: want 1..99
+== bad13.service
+error: CPUSchedulingPriority=100: want 1..99
+== bad14.service
+error: IOSchedulingClass=fast: unknown class
+== bad15.service
+error: IOSchedulingPriority=8: want 0..7
+== bad16.service
+error: IOSchedulingPriority=9: want 0..7
+== bad17.service
+error: Slice=bad: not a slice name
+== bad18.service
+error: Slice=.slice: not a slice name
+== bad19.service
+error: Slice=-.slice: not a slice name
+== bad20.service
+error: Slice=a b.slice: not a slice name
+== bad21.service
+error: CPUWeight=0: want 1..10000
+== bad22.service
+error: CPUWeight=10001: want 1..10000
+== bad23.service
+error: IOWeight=x: want 1..10000
+== bad24.service
+error: CPUQuota=0%: want a percentage
+== bad25.service
+error: CPUQuota=abc: want a percentage
+== bad26.service
+error: MemoryMax=abc: want a size
+== bad27.service
+error: MemoryMax=K: want a size
+== bad28.service
+error: MemoryHigh=-1: want a size
+== bad29.service
+error: TasksMax=0: want a count or infinity
+== bad30.service
+error: TasksMax=many: want a count or infinity
+== bad31.service
+error: TasksMax=4294967296: want a count or infinity
+== bad32.service
+error: MemoryMax=1.5G: want a size
+== bare.service
+kind=simple restart=no remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/bin/true"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/true
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== empty.service
+kind=simple restart=no remain=false notify=main
+conditions=[] env=[] envfiles=[]
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== full.service
+kind=notify restart=on-failure remain=true notify=all
+conditions=["/a" "!/b"] env=["A=1" "B=2" "C=3"] envfiles=["/etc/env" "-/etc/env2"]
+startpre: ["/bin/pre" "one" "two words" "x"] ignore=true argv0=false full=false elevated=false noenv=false path=/bin/pre
+startpre: ["/bin/all" "a"] ignore=false argv0=true full=true elevated=true noenv=true path=/bin/all
+start: ["/bin/main" "--flag" "single q" "dq \"in\" \n" "tail joined"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/main
+startpost: ["/bin/post"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/post
+stop: ["/bin/stop"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/stop
+stoppost: ["/bin/stoppost"] ignore=true argv0=false full=false elevated=false noenv=false path=/bin/stoppost
+workdir=/var/x pidfile=/run/x.pid bus=org.x user=u group=g runtime=["x" "y"] state=["z"] dir=/run/atom
+restartsec=2000000000 interval=30000000000 burst=3 watchdog=30000000000 timeout=5000000000
+sched set=true nice=true/-5 policy=1 priority=50 ioclass=2 ioprio=2
+slice=user-1000.slice memmax=536870912 memhigh=max quota=150 cpuw=200 tasks=100 iow=50
+== ioidle.service
+kind=dbus restart=on-watchdog remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/bin/true"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/true
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=true nice=false/0 policy=3 priority=0 ioclass=3 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== iorealtime.service
+kind=forking restart=on-abort remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/bin/true"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/true
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=true nice=false/0 policy=2 priority=1 ioclass=1 ioprio=4
+slice=system.slice memmax=1099511627776 memhigh=2048 quota=0 cpuw=0 tasks= iow=0
+== oddtype.service
+kind=simple restart=no remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/bin/true"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/true
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== restartspace.service
+kind=idle restart=on-abnormal remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/bin/true"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/true
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=0
+sched set=false nice=false/0 policy=-1 priority=0 ioclass=-1 ioprio=0
+slice=system.slice memmax= memhigh= quota=0 cpuw=0 tasks= iow=0
+== timeoutboth.service
+kind=oneshot restart=always remain=false notify=main
+conditions=[] env=[] envfiles=[]
+start: ["/bin/true"] ignore=false argv0=false full=false elevated=false noenv=false path=/bin/true
+workdir= pidfile= bus= user= group= runtime=[] state=[] dir=/run/atom
+restartsec=100000000 interval=10000000000 burst=5 watchdog=0 timeout=9000000000
+sched set=true nice=false/0 policy=-1 priority=0 ioclass=2 ioprio=6
+slice=system.slice memmax=3221225472 memhigh=10 quota=20 cpuw=0 tasks=max iow=0

@@ -1,0 +1,4 @@
+[Service]
+TimeoutStartSec=300ms
+ExecStartPre=/bin/sleep 3
+ExecStart=/bin/true

@@ -1,0 +1,4 @@
+[Service]
+Type=oneshot
+ExecStart=-/bin/false
+ExecStart=/bin/sh -c 'echo after >> %t/%p.log'

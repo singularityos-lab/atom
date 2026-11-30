@@ -1,0 +1,7 @@
+[Unit]
+StartLimitBurst=2
+[Service]
+ExecStart=/bin/sh -c 'echo run >> %t/%p.log'
+Restart=always
+RestartSec=50ms
+X-Settle=1200

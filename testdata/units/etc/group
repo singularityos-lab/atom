@@ -1,0 +1,17 @@
+root:x:0:
+# comment
+wheel:x:10:alice,bob
+audio:x:63:alice
+video:x:39:bob,alice,carol
+alice:x:1000:
+users:x:100:alice
+broken:x:abc:alice
+few:x:7
+neg:x:-4:alice
+partial:x:77:alicex,xalice
+again:x:10:alice
+  padded:x:88:alice  
+empty:x:90:
+primarydup:x:1000:alice
+trailing:x:91:bob,alice,
+spacelist:x:92: alice ,bob

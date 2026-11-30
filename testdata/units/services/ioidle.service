@@ -1,0 +1,7 @@
+[Service]
+ExecStart=/bin/true
+IOSchedulingClass=idle
+IOSchedulingPriority=7
+CPUSchedulingPolicy=batch
+Restart=on-watchdog
+Type=dbus

@@ -1,0 +1,111 @@
+package sinty.atom
+
+import bootkit
+import std.format
+import std.text
+
+// Tells when each timer unit elapses next, and remembers when each one
+// last did.
+struct TimerSchedule {
+    // Holds the time of the boot, in nanoseconds since 1970 UTC, that
+    // `OnBootSec` counts from.
+    BootTime i64
+    names bootkit.Names
+    units bootkit.Names
+    onBoot bootkit.Names
+    onActive bootkit.Names
+    onUnitActive bootkit.Names
+    calendars bootkit.Names
+    last table
+
+    // Adds a timer to the schedule.
+    fn Add(&self, timer Timer) void {
+        self.names.Append(text.Copy(timer.Name))
+        self.units.Append(text.Copy(timer.Unit))
+        self.onBoot.Append(format.I64(timer.OnBootSec))
+        self.onActive.Append(format.I64(timer.OnActiveSec))
+        self.onUnitActive.Append(format.I64(timer.OnUnitActiveSec))
+        var joined = ""
+        var index = 0
+        while index < timer.OnCalendar.Len() {
+            joined = joined + timer.OnCalendar.At(index) + "\n"
+            index += 1
+        }
+        self.calendars.Append($joined)
+    }
+
+    // Reports whether any timer is scheduled at all.
+    fn Any(self) bool {
+        self.names.Len() > 0
+    }
+
+    // Returns the unit a timer starts.
+    fn UnitOf(self, name String) String {
+        const place = self.names.Find(name)
+        if place < 0 return ""
+        self.units.At(place)
+    }
+
+    fn elapse(self, place i32, now i64) i64 {
+        const timer = Timer {
+            Name = text.Copy(self.names.At(place))
+            Unit = text.Copy(self.units.At(place))
+            OnBootSec = numberOf(self.onBoot.At(place))
+            OnActiveSec = numberOf(self.onActive.At(place))
+            OnUnitActiveSec = numberOf(self.onUnitActive.At(place))
+            OnUnitInactiveSec = 0
+            OnCalendar = textLines(self.calendars.At(place))
+            Persistent = false
+            RandomizedDelay = 0
+        }
+        timer.NextElapse(now, self.BootTime, numberOf(self.last.get(self.names.At(place))))
+    }
+
+    // Lists the timers that have elapsed by now.
+    fn Due(self, now i64) bootkit.Names {
+        var due = bootkit.NoNames()
+        var index = 0
+        while index < self.names.Len() {
+            const at = self.elapse(index, now)
+            if at != 0 && at <= now {
+                due.Append(text.Copy(self.names.At(index)))
+            }
+            index += 1
+        }
+        due
+    }
+
+    // Returns when the first timer that has not elapsed yet does, or zero
+    // when none ever will.
+    fn Next(self, now i64) i64 {
+        var next i64 = 0
+        var index = 0
+        while index < self.names.Len() {
+            const at = self.elapse(index, now)
+            if at > now && (next == 0 || at < next) {
+                next = at
+            }
+            index += 1
+        }
+        next
+    }
+
+    // Remembers that a timer started its unit at the given time.
+    fn Fired(&self, name String, now i64) void {
+        self.last.set(name, format.I64(now))
+    }
+}
+
+// Creates a schedule with no timer in it.
+fn NewTimerSchedule(bootTime i64) TimerSchedule {
+    TimerSchedule {
+        BootTime = bootTime
+        names = bootkit.NoNames()
+        units = bootkit.NoNames()
+        onBoot = bootkit.NoNames()
+        onActive = bootkit.NoNames()
+        onUnitActive = bootkit.NoNames()
+        calendars = bootkit.NoNames()
+        last = noTable()
+    }
+}

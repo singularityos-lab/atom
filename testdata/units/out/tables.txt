@@ -1,0 +1,51 @@
+span "" 0 false
+span "5" 5000000000 true
+span "1.5" 1500000000 true
+span "90s" 90000000000 true
+span "2min 30s" 150000000000 true
+span "1h" 3600000000000 true
+span "1d 2h 3min 4s 5ms 6us" 93784005006000 true
+span "1w" 604800000000000 true
+span "infinity" 0 true
+span "INFINITY" 0 true
+span "abc" 0 false
+span "5 parsecs" 0 false
+span "1.5.2" 0 false
+span ".5" 500000000 true
+span "5." 5000000000 true
+span "10ms" 10000000 true
+span "  7  " 7000000000 true
+span "3 sec" 0 false
+span "1H" 3600000000000 true
+span "5MIN" 300000000000 true
+span "0" 0 true
+span "100" 100000000000 true
+span "1m30" 0 false
+span "s" 0 false
+span "0.000000001" 1 true
+unescape "" ""
+unescape "plain" "plain"
+unescape "a-b" "a/b"
+unescape "dev-sda1" "dev/sda1"
+unescape "a\\x2db" "a-b"
+unescape "\\x2e\\x2fx" "./x"
+unescape "bad\\xzz" "bad\\xzz"
+unescape "tail\\x2" "tail\\x2"
+unescape "home-user\\x20name" "home/user name"
+escape "" ""
+escape "/dev/sda1" "-dev-sda1"
+escape ".hidden" "\\x2ehidden"
+escape "a b" "a\\x20b"
+escape "with-dash" "with\\x2ddash"
+escape "ok_.:AZaz09" "ok_.:AZaz09"
+escape "tab\there" "tab\\x09here"
+escape "/" "-"
+split "a.service" "a" "" "service" kind=service
+split "getty@tty1.service" "getty" "tty1" "service" kind=service
+split "noext" "noext" "" "" kind=
+split "a@b@c.timer" "a" "b@c" "timer" kind=timer
+split "weird.name.socket" "weird.name" "" "socket" kind=socket
+split "@.service" "" "" "service" kind=service
+split "x@.service" "x" "" "service" kind=service
+split ".service" "" "" "service" kind=service
+split "a.bogus" "a" "" "bogus" kind=

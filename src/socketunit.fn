@@ -1,0 +1,107 @@
+package sinty.atom
+
+import bootkit
+import std.format
+import std.text
+
+// What a socket unit asks the manager to listen on, and for which service.
+struct SocketUnit {
+    Name String
+    // Names the service the connections are for.
+    Service String
+    // Names the descriptors when they are handed to the service.
+    FDName String
+    // Holds the permission bits given to a socket that has a path.
+    Mode u32
+    // Tells to start one instance of the service for each connection.
+    Accept bool
+    MaxConnections i64
+    // Hold, entry by entry, `stream` or `datagram`, then `unix`, `tcp`,
+    // `unixgram` or `udp`, then the path, `@name` or `host:port`.
+    Kinds bootkit.Names
+    Networks bootkit.Names
+    Addresses bootkit.Names
+}
+
+fn octalNumber(value String) Option<u32> {
+    if value == "" return .None
+    var number u32 = 0
+    var index u64 = 0
+    while index < text.ByteLen(value) {
+        const code = bootkit.ByteAt(value, index)
+        if code < 48 || code > 55 || number > 268435455 return .None
+        const digit = u32.From(code - 48) else {
+            return .None
+        }
+        number = number * 8 + digit
+        index += 1
+    }
+    .Some(number)
+}
+
+fn trueWord(value String) bool {
+    oneOf(lowerASCII(bootkit.Trim(value)), "yes true on 1")
+}
+
+methods SocketUnit {
+    fn listen(&self, value String, kind String) void {
+        const where = bootkit.Trim(value)
+        var local = "unix"
+        var internet = "tcp"
+        if kind == "datagram" {
+            local = "unixgram"
+            internet = "udp"
+        }
+        self.Kinds.Append(text.Copy(kind))
+        if text.StartsWith(where, "/") || text.StartsWith(where, "@") {
+            self.Networks.Append($local)
+            self.Addresses.Append($where)
+            return
+        }
+        self.Networks.Append($internet)
+        const port = unsigned(where)
+        match port {
+            None: self.Addresses.Append($where)
+            Some(number): self.Addresses.Append(":" + format.U64(number))
+        }
+    }
+}
+
+// Reads what a socket unit asks for.
+fn SocketUnitOf(unit UnitFile) SocketUnit {
+    var socket = SocketUnit {
+        Name = text.Copy(unit.Name)
+        Service = unit.GetDefault("Socket", "Service", unit.Prefix + ".service")
+        FDName = unit.GetDefault("Socket", "FileDescriptorName", unit.Name)
+        Mode = 438
+        Accept = trueWord(setValue(unit, "Socket", "Accept"))
+        MaxConnections = 64
+        Kinds = bootkit.NoNames()
+        Networks = bootkit.NoNames()
+        Addresses = bootkit.NoNames()
+    }
+    const mode = octalNumber(bootkit.Trim(setValue(unit, "Socket", "SocketMode")))
+    match mode {
+        None: {}
+        Some(bits): {
+            socket.Mode = bits
+        }
+    }
+    const limit = numberOr(wholeNumber(bootkit.Trim(setValue(unit, "Socket", "MaxConnections"))), 0)
+    if limit > 0 {
+        socket.MaxConnections = limit
+    }
+    const streams = unit.List("Socket", "ListenStream")
+    var index = 0
+    while index < streams.Len() {
+        socket.listen(streams.At(index), "stream")
+        index += 1
+    }
+    const datagrams = unit.List("Socket", "ListenDatagram")
+    index = 0
+    while index < datagrams.Len() {
+        socket.listen(datagrams.At(index), "datagram")
+        index += 1
+    }
+    socket
+}

@@ -1,0 +1,207 @@
+package sinty.atom
+
+import bootkit
+import std.bytes
+import std.text
+
+// One command line of a service, with the prefixes that change how it runs.
+struct ExecCommand {
+    Argv bootkit.Names
+    // Tells that a failing exit is not a failure (`-`).
+    IgnoreFailure bool
+    // Tells that the next word is the program's own name (`@`).
+    Argv0Override bool
+    // Tells to run without sandboxing restrictions (`+`).
+    FullPrivileges bool
+    // Tells to run with elevated privileges for namespace setup (`!`).
+    Elevated bool
+    // Tells not to substitute environment variables (`:`).
+    NoEnvExpand bool
+
+    // Returns the program to run, or nothing for an empty command.
+    fn Path(self) String {
+        self.Argv.At(0)
+    }
+}
+
+fn unescapeByte(code u64) u64 {
+    if code == 110 return 10
+    if code == 116 return 9
+    if code == 114 return 13
+    code
+}
+
+// Collects the words of a command line as they are split.
+struct argumentSplit {
+    arguments bootkit.Names
+    current own bytes.Builder
+    inArgument bool
+    failed bool
+
+    fn put(&self, code u64) void {
+        self.inArgument = true
+        const written = self.current.WriteByte(code)
+        match written {
+            Ok: {}
+            Err(error): {
+                self.failed = true
+            }
+        }
+    }
+
+    fn flush(&self, limit u64) void {
+        if !self.inArgument return
+        const fresh = bytes.NewBuilder(limit) else {
+            self.failed = true
+            return
+        }
+        const finished = replace self.current with fresh
+        var builder = finished
+        const done = builder.Finish() else {
+            self.failed = true
+            return
+        }
+        const word = done.Text() else {
+            self.failed = true
+            return
+        }
+        self.arguments.Append($word)
+        self.inArgument = false
+    }
+}
+
+methods argumentSplit {
+    // Takes a single-quoted stretch that opens at index, and returns where
+    // the line continues; fails when the quote never closes.
+    fn single(&self, line String, index u64) Result<u64, String> {
+        const size = text.ByteLen(line)
+        self.inArgument = true
+        var at = index + 1
+        while at < size && bootkit.ByteAt(line, at) != 39 {
+            self.put(bootkit.ByteAt(line, at))
+            at += 1
+        }
+        if at >= size return .Err("unterminated single quote")
+        .Ok(at + 1)
+    }
+
+    // Takes a double-quoted stretch, where a backslash escapes.
+    fn double(&self, line String, index u64) Result<u64, String> {
+        const size = text.ByteLen(line)
+        self.inArgument = true
+        var at = index + 1
+        while at < size && bootkit.ByteAt(line, at) != 34 {
+            if bootkit.ByteAt(line, at) == 92 && at + 1 < size {
+                self.put(unescapeByte(bootkit.ByteAt(line, at + 1)))
+                at += 2
+                continue
+            }
+            self.put(bootkit.ByteAt(line, at))
+            at += 1
+        }
+        if at >= size return .Err("unterminated double quote")
+        .Ok(at + 1)
+    }
+
+    // Takes a bare backslash and the byte it escapes.
+    fn escape(&self, line String, index u64) u64 {
+        self.inArgument = true
+        if index + 1 >= text.ByteLen(line) return index + 1
+        self.put(unescapeByte(bootkit.ByteAt(line, index + 1)))
+        index + 2
+    }
+}
+
+fn blankArgumentByte(code u64) bool {
+    code == 32 || code == 9 || code == 10 || code == 13
+}
+
+// Splits a command line into words: white space separates, single quotes
+// keep everything, double quotes and a bare backslash allow escapes.
+fn splitArguments(line String) Result<bootkit.Names, String> {
+    const size = text.ByteLen(line)
+    const opened = bytes.NewBuilder(size + 1) else {
+        return .Err("out of memory")
+    }
+    var split = argumentSplit {
+        arguments = bootkit.NoNames()
+        current = opened
+        inArgument = false
+        failed = false
+    }
+    var index u64 = 0
+    while index < size {
+        const code = bootkit.ByteAt(line, index)
+        if code == 39 {
+            const next = split.single(line, index) else reason {
+                return .Err(reason)
+            }
+            index = next
+            continue
+        }
+        if code == 34 {
+            const next = split.double(line, index) else reason {
+                return .Err(reason)
+            }
+            index = next
+            continue
+        }
+        if code == 92 {
+            index = split.escape(line, index)
+            continue
+        }
+        if blankArgumentByte(code) {
+            split.flush(size + 1)
+        } else {
+            split.put(code)
+        }
+        index += 1
+    }
+    split.flush(size + 1)
+    if split.failed return .Err("invalid command line")
+    .Ok(bootkit.CopyNames(split.arguments))
+}
+
+fn prefixByte(code u64) bool {
+    code == 45 || code == 64 || code == 43 || code == 33 || code == 58
+}
+
+// Reads one command line of a service.
+fn ParseExecCommand(value String) Result<ExecCommand, String> {
+    const line = bootkit.Trim(value)
+    var command = ExecCommand {
+        Argv = bootkit.NoNames()
+        IgnoreFailure = false
+        Argv0Override = false
+        FullPrivileges = false
+        Elevated = false
+        NoEnvExpand = false
+    }
+    var index u64 = 0
+    while index < text.ByteLen(line) && prefixByte(bootkit.ByteAt(line, index)) {
+        const code = bootkit.ByteAt(line, index)
+        if code == 45 {
+            command.IgnoreFailure = true
+        }
+        if code == 64 {
+            command.Argv0Override = true
+        }
+        if code == 43 {
+            command.FullPrivileges = true
+        }
+        if code == 33 {
+            command.Elevated = true
+        }
+        if code == 58 {
+            command.NoEnvExpand = true
+        }
+        index += 1
+    }
+    const rest = bootkit.Trim(bootkit.Slice(line, index, text.ByteLen(line)))
+    const arguments = splitArguments(rest) else reason {
+        return .Err(reason)
+    }
+    if arguments.Len() == 0 return .Err("empty exec command")
+    command.Argv = arguments
+    .Ok(command)
+}

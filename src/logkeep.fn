@@ -1,0 +1,481 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.bytes
+import std.format
+import std.fs
+
+// A log file that takes bytes until it has reached its limit.
+struct logSink {
+    file i32
+    size u64
+    limit u64
+    // Tells that something was written since the last flush to disk.
+    dirty bool
+
+    fn full(self) bool {
+        self.size >= self.limit
+    }
+
+    fn write(&self, data bytes.Bytes) void {
+        if self.size >= self.limit return
+        const left = self.limit - self.size
+        const length = data.Len() else {
+            return
+        }
+        var count u64 = 0
+        if length > left {
+            const part = data.Slice(0, left) else {
+                return
+            }
+            const put = linux.WriteSome(self.file, part)
+            match put {
+                Ok(written): {
+                    count = written
+                }
+                Err(error): {}
+            }
+        } else {
+            const put = linux.WriteSome(self.file, data)
+            match put {
+                Ok(written): {
+                    count = written
+                }
+                Err(error): {}
+            }
+        }
+        self.size += count
+        if count > 0 {
+            self.dirty = true
+        }
+    }
+
+    fn sync(&self) void {
+        if !self.dirty return
+        // Data that cannot be flushed now is flushed with the next batch.
+        discard linux.SyncData(self.file)
+        self.dirty = false
+    }
+}
+
+// Opens a log file to add to it, emptied first when a new boot starts it.
+fn openLogSink(path String, limit u64, group i64, fresh bool) Result<logSink, String> {
+    const existed = bootkit.PathExists(path)
+    const file = linux.OpenToAppend(path) else error {
+        return .Err("open " + path + ": " + errnoText(error))
+    }
+    if !existed {
+        // A log readable by more users than meant is still a log.
+        discard linux.ChangeDescriptorMode(file, 416)
+    }
+    if fresh {
+        // A file that keeps its old content only shows an older boot too.
+        discard linux.Empty(file)
+    }
+    if group >= 0 {
+        // A log the session cannot read is still kept.
+        discard linux.ChangeDescriptorOwner(file, -1, group)
+    }
+    const size = linux.DescriptorSize(file) else error {
+        return .Err("stat " + path + ": " + errnoText(error))
+    }
+    .Ok(logSink { file = file size = size limit = limit dirty = false })
+}
+
+// Makes room for the logs of a new boot: every kept file moves one number
+// up and the oldest is written over.
+fn rotateLogs(directory String, keep i64) void {
+    var number = keep - 1
+    while number > 0 {
+        var names = bootkit.NoNames()
+        appendFields(&names, "kernel labwc")
+        var index = 0
+        while index < names.Len() {
+            const from = directory + "/" + names.At(index) + "." + format.I64(number - 1) + ".log"
+            const to = directory + "/" + names.At(index) + "." + format.I64(number) + ".log"
+            if bootkit.PathExists(from) {
+                // A file that cannot move is written over by the new boot.
+                discard fs.Replace(from, to)
+            }
+            index += 1
+        }
+        number -= 1
+    }
+}
+
+// Returns the severity of a record of the kernel log, from 0 for an
+// emergency to 7 for debugging.
+fn recordLevel(record bytes.Bytes) u64 {
+    const size = record.Len() else {
+        return 0
+    }
+    var priority u64 = 0
+    var index u64 = 0
+    while index < size {
+        const code = record.At(index) else {
+            return 0
+        }
+        if !digitByte(code) {
+            if index == 0 return 0
+            return priority & 7
+        }
+        priority = priority * 10 + code - 48
+        index += 1
+    }
+    priority & 7
+}
+
+// Copies the kernel records that are waiting. Returns whether one of them
+// was a warning or worse.
+fn drainKernel(descriptor i32, &out logSink) bool {
+    var urgent = false
+    while !out.full() {
+        const read = linux.ReadSome(descriptor, 65536)
+        match read {
+            Ok(record): {
+                const size = record.Len() else {
+                    return urgent
+                }
+                if size == 0 return urgent
+                if recordLevel(record) <= 4 {
+                    urgent = true
+                }
+                out.write(record)
+            }
+            Err(error): {
+                if !overwritten(error) return urgent
+            }
+        }
+    }
+    urgent
+}
+
+// Follows a log file that another program writes, through its
+// replacements.
+struct logFollower {
+    path String
+    directory String
+    file i32
+    offset u64
+    // Tells to skip what the file held before this run.
+    fromEnd bool
+
+    fn close(&self) void {
+        if self.file >= 0 {
+            linux.CloseDescriptor(self.file)
+            self.file = -1
+        }
+        self.offset = 0
+        self.fromEnd = false
+    }
+
+    fn drain(&self, &out logSink) void {
+        if self.file < 0 {
+            const opened = linux.OpenToRead(self.path) else {
+                return
+            }
+            self.file = opened
+            self.offset = 0
+            if self.fromEnd {
+                const size = linux.DescriptorSize(opened)
+                match size {
+                    Ok(found): {
+                        self.offset = found
+                    }
+                    Err(error): {}
+                }
+                self.fromEnd = false
+            }
+        }
+        const size = linux.DescriptorSize(self.file)
+        match size {
+            Ok(found): {
+                if found < self.offset {
+                    self.offset = 0
+                }
+            }
+            Err(error): {}
+        }
+        while !out.full() {
+            const read = linux.ReadAt(self.file, self.offset, 65536) else {
+                return
+            }
+            const count = read.Len() else {
+                return
+            }
+            if count == 0 return
+            out.write(read)
+            self.offset += count
+        }
+    }
+}
+
+// Watches the directory of the followed file, or the one above it until
+// that directory exists.
+fn watchLogDirectory(watcher i32, directory String) void {
+    const events = linux.Created() + linux.Modified() + linux.MovedIn() + linux.SelfDeleted()
+    const watched = linux.WatchPath(watcher, directory, events)
+    match watched {
+        Ok(watch): {
+            return
+        }
+        Err(error): {}
+    }
+    // Without either watch the file is still read at the next flush.
+    discard linux.WatchPath(watcher, parentOf(directory), linux.Created() + linux.MovedIn())
+}
+
+// What the changes read from the watcher mean for the follower.
+struct watchNews {
+    touched bool
+    rewatch bool
+}
+
+fn readWatcher(watcher i32, &follower logFollower) watchNews {
+    var news = watchNews { touched = false rewatch = false }
+    const arrived = linux.Created() + linux.MovedIn()
+    var reading = true
+    while reading {
+        const read = linux.ReadSome(watcher, 65536)
+        match read {
+            Err(error): {
+                reading = false
+            }
+            Ok(data): {
+                const size = data.Len() else {
+                    return news
+                }
+                if size == 0 return news
+                var offset u64 = 0
+                var more = true
+                while more {
+                    const next = linux.ChangeAt(data, offset)
+                    match next {
+                        None: {
+                            more = false
+                        }
+                        Some(change): {
+                            offset = change.Next
+                            if change.Name == baseName(follower.directory) && change.Has(arrived) {
+                                news.rewatch = true
+                            }
+                            if change.Has(linux.SelfDeleted()) {
+                                news.rewatch = true
+                                news.touched = true
+                                follower.close()
+                            }
+                            if change.Name == baseName(follower.path) {
+                                news.touched = true
+                                if change.Has(arrived) {
+                                    follower.close()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    news
+}
+
+// What the log keeper holds while it runs.
+struct logKeeper {
+    kernel logSink
+    compositor logSink
+    follower logFollower
+    records i32
+    watcher i32
+    // Holds when the next flush is due, on the clock that only moves
+    // forward; zero when none is.
+    due i64
+
+    fn sync(&self) void {
+        self.kernel.sync()
+        self.compositor.sync()
+    }
+
+    // Handles one thing a poller reported and returns whether what came
+    // must reach the disk at once.
+    fn handle(&self, poller linux.Poller, token u64) bool {
+        var urgent = false
+        if token == 1 {
+            urgent = drainKernel(self.records, &self.kernel)
+            if self.kernel.full() {
+                // A full log has no use for more records.
+                discard poller.Forget(self.records)
+            }
+        }
+        if token == 2 {
+            const news = readWatcher(self.watcher, &self.follower)
+            if news.rewatch {
+                watchLogDirectory(self.watcher, self.follower.directory)
+            }
+            if news.touched || self.follower.file < 0 {
+                self.follower.drain(&self.compositor)
+            }
+        }
+        urgent
+    }
+
+    // Flushes at once what is urgent or overdue, and otherwise makes sure
+    // that what was written is flushed within a second.
+    fn settle(&self, urgent bool) void {
+        const now = clock()
+        if !self.kernel.dirty && !self.compositor.dirty {
+            self.due = 0
+            return
+        }
+        if urgent || (self.due != 0 && now >= self.due) {
+            self.sync()
+            self.due = 0
+            return
+        }
+        if self.due == 0 {
+            self.due = now + 1000000000
+        }
+    }
+
+    // Returns how many milliseconds to wait for the next record: until the
+    // flush that is due, or without limit.
+    fn patience(self) i64 {
+        if self.due == 0 return -1
+        const wait = (self.due - clock() + 999999) / 1000000
+        if wait < 0 return 0
+        wait
+    }
+
+    // Copies records as they arrive until a signal asks to stop.
+    fn run(&self, poller linux.Poller) i32 {
+        while true {
+            const ready = poller.Wait(self.patience()) else error {
+                self.sync()
+                complain("sinit logkeep: " + errnoText(error) + "\n")
+                return 1
+            }
+            if !ready.TimedOut && ready.Token == 3 {
+                self.sync()
+                return 0
+            }
+            var urgent = false
+            if !ready.TimedOut {
+                urgent = self.handle(poller, ready.Token)
+            }
+            self.settle(urgent)
+        }
+        0
+    }
+}
+
+// Opens the two kept logs of this boot, after making room for them when
+// the boot is new.
+fn openKeptLogs(directory String, fresh bool) Result<logKeeper, String> {
+    const limit u64 = 33554432
+    const made = !bootkit.PathExists(directory)
+    if !makeDirectories(directory) {
+        return .Err("mkdir " + directory + ": cannot create the directory")
+    }
+    if made {
+        // A directory open to more users than meant still keeps the logs.
+        discard linux.ChangeMode(directory, 488)
+    }
+    var group i64 = -1
+    const found = SystemAccounts().GroupNamed("singularity-session")
+    match found {
+        Some(id): {
+            group = id
+            // A directory the session cannot enter still keeps the logs.
+            discard linux.ChangeOwner(directory, -1, id)
+        }
+        None: {}
+    }
+    if fresh {
+        rotateLogs(directory, 5)
+    }
+    const kernel = openLogSink(directory + "/kernel.0.log", limit, group, fresh) else reason {
+        return .Err(reason)
+    }
+    const compositor = openLogSink(directory + "/labwc.0.log", limit, group, fresh) else reason {
+        return .Err(reason)
+    }
+    .Ok(logKeeper {
+        kernel = kernel
+        compositor = compositor
+        follower = logFollower {
+            path = "/run/singularity/labwc.log"
+            directory = "/run/singularity"
+            file = -1
+            offset = 0
+            fromEnd = !fresh
+        }
+        records = -1
+        watcher = -1
+        due = 0
+    })
+}
+
+// Opens what the keeper reads from and has a poller watch it.
+fn watchLogSources(&keeper logKeeper, poller linux.Poller, fresh bool) Result<void, String> {
+    const records = linux.OpenToRead("/dev/kmsg") else error {
+        return .Err("open /dev/kmsg: " + errnoText(error))
+    }
+    // A device that waits on every read would stop the other log too.
+    discard linux.DoNotWait(records)
+    if !fresh {
+        // From the start, the records already kept are only kept twice.
+        discard linux.SeekToEnd(records)
+    }
+    poller.Watch(records, 1) else error {
+        return .Err(errnoText(error))
+    }
+    const watcher = linux.NewWatcher() else error {
+        return .Err(errnoText(error))
+    }
+    poller.Watch(watcher, 2) else error {
+        return .Err(errnoText(error))
+    }
+    keeper.records = records
+    keeper.watcher = watcher
+    watchLogDirectory(watcher, keeper.follower.directory)
+    const signals = linux.WatchSignals("15 2")
+    match signals {
+        Ok(descriptor): {
+            // Without the watch a signal ends the program unflushed.
+            discard poller.Watch(descriptor, 3)
+        }
+        Err(error): {}
+    }
+    .Ok
+}
+
+// Keeps the kernel log and the compositor log of the last boots on disk,
+// so that what led to a crash can be read after the restart. It writes as
+// records arrive and flushes at once for a warning or worse, a second
+// later otherwise.
+fn LogKeepMain() i32 {
+    const mark = "/run/sinty-logkeep.rotated"
+    const fresh = !bootkit.PathExists(mark)
+    const opened = openKeptLogs("/var/log/keep", fresh) else reason {
+        complain("sinit logkeep: " + reason + "\n")
+        return 1
+    }
+    var keeper = opened
+    if fresh {
+        // Without the mark the next start in this boot rotates once more.
+        discard bootkit.WritesText(mark, "")
+    }
+    const poller = linux.NewPoller() else error {
+        complain("sinit logkeep: " + errnoText(error) + "\n")
+        return 1
+    }
+    watchLogSources(&keeper, poller, fresh) else reason {
+        complain("sinit logkeep: " + reason + "\n")
+        return 1
+    }
+    // Whether a first record is urgent does not matter: all is flushed.
+    discard drainKernel(keeper.records, &keeper.kernel)
+    keeper.follower.drain(&keeper.compositor)
+    keeper.sync()
+    keeper.run(poller)
+}

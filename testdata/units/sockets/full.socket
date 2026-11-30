@@ -1,0 +1,14 @@
+[Socket]
+ListenStream=/run/a.sock
+ListenStream=@abstract-name
+ListenStream=8080
+ListenStream=127.0.0.1:9000
+ListenStream=[::1]:9001
+ListenDatagram=/run/d.sock
+ListenDatagram=514
+ListenDatagram=@dgram
+Service=other.service
+FileDescriptorName=myfds
+SocketMode=0660
+Accept=yes
+MaxConnections=8

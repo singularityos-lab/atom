@@ -1,0 +1,343 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.bytes
+import std.format
+import std.io
+import std.json
+import std.text
+
+// What the manager answered to one request.
+struct controlAnswer {
+    // Holds why the manager could not be asked at all; empty when it was.
+    transport String
+    // Holds the error the manager reported; empty when it reported none.
+    failure String
+    state String
+    // Lists the units as name, kind and state between tabs.
+    units bootkit.Names
+    lines bootkit.Names
+}
+
+fn noAnswer(transport String) controlAnswer {
+    controlAnswer {
+        transport = text.Copy(transport)
+        failure = ""
+        state = ""
+        units = bootkit.NoNames()
+        lines = bootkit.NoNames()
+    }
+}
+
+// Reads exactly count bytes from a connection.
+fn readExactly(descriptor i32, count u64) Result<own bytes.Bytes, String> {
+    const opened = bytes.NewBuilder(count) else {
+        return .Err("the answer is too large")
+    }
+    var builder = opened
+    var got u64 = 0
+    while got < count {
+        const part = linux.ReadSome(descriptor, count - got) else error {
+            if linux.NothingYet(error) return .Err("i/o timeout")
+            return .Err(errnoText(error))
+        }
+        const size = part.Len() else {
+            return .Err("unexpected EOF")
+        }
+        if size == 0 {
+            if got == 0 return .Err("EOF")
+            return .Err("unexpected EOF")
+        }
+        // The builder has room for the whole answer.
+        discard builder.Write(part)
+        got += size
+    }
+    const whole = builder.Finish() else {
+        return .Err("the answer is too large")
+    }
+    .Ok(whole)
+}
+
+fn textValue($value json.Value) String {
+    match value {
+        Text(held): text.Copy(held)
+        _: ""
+    }
+}
+
+fn textOf($value Option<json.Value>) String {
+    match value {
+        None: ""
+        Some(found): textValue($found)
+    }
+}
+
+fn unitRow($value json.Value) String {
+    match value {
+        Object(found): {
+            var fields = found
+            const name = textOf(fields.Take("name"))
+            const kind = textOf(fields.Take("kind"))
+            const state = textOf(fields.Take("state"))
+            name + "\t" + kind + "\t" + state
+        }
+        _: "\t\t"
+    }
+}
+
+fn parseAnswer(body String) controlAnswer {
+    var answer = noAnswer("")
+    const parsed = json.Parse(body) else {
+        return noAnswer("invalid answer from the manager")
+    }
+    match parsed {
+        Object(found): {
+            var fields = found
+            answer.failure = textOf(fields.Take("error"))
+            answer.state = textOf(fields.Take("state"))
+            const units = fields.Take("units")
+            match units {
+                Some(value): match value {
+                    Array(list): {
+                        var rest = list
+                        var more = true
+                        while more {
+                            const next = rest.PopFront()
+                            match next {
+                                None: {
+                                    more = false
+                                }
+                                Some(unit): answer.units.Append(unitRow($unit))
+                            }
+                        }
+                    }
+                    _: {}
+                }
+                None: {}
+            }
+            const lines = fields.Take("lines")
+            match lines {
+                Some(value): match value {
+                    Array(list): {
+                        var rest = list
+                        var more = true
+                        while more {
+                            const next = rest.PopFront()
+                            match next {
+                                None: {
+                                    more = false
+                                }
+                                Some(line): answer.lines.Append(textValue($line))
+                            }
+                        }
+                    }
+                    _: {}
+                }
+                None: {}
+            }
+            answer
+        }
+        _: noAnswer("invalid answer from the manager")
+    }
+}
+
+// Sends one request to the manager and waits for its answer, at most ten
+// seconds.
+fn askManager(socket String, command String, unit String) controlAnswer {
+    const connection = linux.ConnectLocal(socket, 10000) else error {
+        return noAnswer("dial unix " + socket + ": connect: " + errnoText(error))
+    }
+    var request = "{\"cmd\":" + jsonText(command)
+    if unit != "" {
+        request = request + ",\"unit\":" + jsonText(unit)
+    }
+    request = request + "}"
+    if !sendFrame(connection, request) {
+        linux.CloseDescriptor(connection)
+        return noAnswer("write unix " + socket + ": cannot send the request")
+    }
+    const head = readExactly(connection, 4) else reason {
+        linux.CloseDescriptor(connection)
+        return noAnswer(reason)
+    }
+    var size u64 = 0
+    var index u64 = 0
+    while index < 4 {
+        const part = head.At(index) else {
+            linux.CloseDescriptor(connection)
+            return noAnswer("unexpected EOF")
+        }
+        size = (size << 8) | part
+        index += 1
+    }
+    if size > maxFrame() {
+        linux.CloseDescriptor(connection)
+        return noAnswer("frame too large: " + format.U64(size))
+    }
+    const body = readExactly(connection, size) else reason {
+        linux.CloseDescriptor(connection)
+        return noAnswer(reason)
+    }
+    linux.CloseDescriptor(connection)
+    parseAnswer(lossyText(body))
+}
+
+fn paddedRight(value String, width u64) String {
+    var out = text.Copy(value)
+    while text.ByteLen(out) < width {
+        out = out + " "
+    }
+    out
+}
+
+fn controlUsage() String {
+    "usage: atomctl [--socket PATH] <command> [unit]\n" +
+        "commands: list-units, status <unit>, start <unit>, stop <unit>,\n" +
+        "          restart <unit>, daemon-reload, boot-confirm,\n" +
+        "          reboot, poweroff, halt\n"
+}
+
+fn controlFlags() String {
+    "Usage of atomctl:\n  -socket string\n    \tcontrol socket path (default \"" +
+        DefaultControlSocket() +
+        "\")\n"
+}
+
+fn say(content String) void {
+    // Nothing can be done about a standard output that is closed.
+    discard io.WriteStdoutText(content)
+}
+
+fn complain(content String) void {
+    // Nothing can be done about a standard error that is closed.
+    discard io.WriteStderrText(content)
+}
+
+// Prints what the manager answered, the way each command always did.
+fn printAnswer(command String, answer controlAnswer) void {
+    if command == "status" {
+        say(answer.state + "\n")
+        return
+    }
+    if command == "logs" {
+        var row = 0
+        while row < answer.lines.Len() {
+            say(answer.lines.At(row) + "\n")
+            row += 1
+        }
+        return
+    }
+    if command != "list-units" {
+        say("ok\n")
+        return
+    }
+    var row = 0
+    while row < answer.units.Len() {
+        var fields = bootkit.NoNames()
+        const line = answer.units.At(row)
+        const size = text.ByteLen(line)
+        var start u64 = 0
+        var at u64 = 0
+        while at <= size {
+            if at == size || bootkit.ByteAt(line, at) == 9 {
+                fields.Append(bootkit.Slice(line, start, at))
+                start = at + 1
+            }
+            at += 1
+        }
+        const kind = paddedRight(fields.At(1), 8)
+        say(paddedRight(fields.At(0), 40) + " " + kind + " " + fields.At(2) + "\n")
+        row += 1
+    }
+}
+
+// Runs the command that talks to the manager: lists units, asks for
+// their state and logs, starts and stops them, shuts the machine down.
+fn ControlMain(arguments bootkit.Names) i32 {
+    const flags = readFlags(arguments, "socket", "", "")
+    if refused(flags, controlFlags()) return 2
+    const socket = flags.Get("socket", DefaultControlSocket())
+    if flags.Rest.Len() == 0 {
+        complain(controlUsage())
+        return 2
+    }
+    const command = flags.Rest.At(0)
+    if command == "help" || command == "-h" || command == "--help" {
+        complain(controlUsage())
+        return 0
+    }
+    var unit = ""
+    if flags.Rest.Len() > 1 {
+        unit = text.Copy(flags.Rest.At(1))
+    }
+    const answer = askManager(socket, command, unit)
+    if answer.transport != "" {
+        complain("atomctl: cannot reach atom at " + socket + ": " + answer.transport + "\n")
+        return 1
+    }
+    if answer.failure != "" {
+        complain("atomctl: " + answer.failure + "\n")
+        return 1
+    }
+    printAnswer(command, answer)
+    0
+}
+
+// Runs the stand-in for `systemctl`: the verbs the manager knows are
+// passed on, the ones about a user manager do nothing, and the ones about
+// enabling units explain why they cannot work.
+fn SystemctlMain(arguments bootkit.Names) i32 {
+    var user = false
+    var words = bootkit.NoNames()
+    var index = 0
+    while index < arguments.Len() {
+        const argument = arguments.At(index)
+        index += 1
+        if argument == "--user" {
+            user = true
+            continue
+        }
+        if text.StartsWith(argument, "-") continue
+        words.Append(text.Copy(argument))
+    }
+    if words.Len() == 0 {
+        complain("systemctl (sinit shim): usage: systemctl [--user] <verb> [unit]\n")
+        return 2
+    }
+    const verb = words.At(0)
+    var unit = ""
+    if words.Len() > 1 {
+        unit = text.Copy(words.At(1))
+    }
+    if user {
+        say(
+            "systemctl --user " + verb +
+            ": no user service manager under sinit (the session bus is dbus's job); no-op\n"
+        )
+        return 0
+    }
+    var passed = bootkit.NoNames()
+    if verb == "is-active" {
+        passed.Append("status")
+        passed.Append($unit)
+        return ControlMain(passed)
+    }
+    if verb == "list-unit-files" {
+        passed.Append("list-units")
+        return ControlMain(passed)
+    }
+    if oneOf(verb, "enable disable is-enabled mask unmask") {
+        complain(
+            "systemctl " + verb +
+            ": under sinit enablement is the <target>.wants/ symlink set baked " +
+            "in the image, not a live toggle\n"
+        )
+        return 1
+    }
+    passed.Append(text.Copy(verb))
+    if unit != "" {
+        passed.Append($unit)
+    }
+    ControlMain(passed)
+}

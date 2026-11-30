@@ -1,0 +1,6 @@
+[Unit]
+ConditionPathExists=!/nonexistent/thing
+ConditionPathExists=/bin/sh
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo ran >> %t/%p.log'

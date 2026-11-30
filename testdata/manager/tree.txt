@@ -1,0 +1,22 @@
+F boot.target|[Unit]\nDescription=Boot\nWants=a.service b.service c.service fail.service d.service sock.service missing-file.service bad.service masked.service t.timer acc.socket sock.socket\nRequires=crit.service\nAfter=crit.service\n
+F a.service|[Service]\nType=oneshot\nExecStart=/bin/sh -c 'echo a >> %t/order.log; echo printed by a'\n
+F b.service|[Unit]\nAfter=a.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/sh -c 'echo b >> %t/order.log'\nExecStop=/bin/sh -c 'echo stop-b >> %t/order.log'\n
+F c.service|[Unit]\nAfter=b.service\n[Service]\nType=oneshot\nExecStart=/bin/sh -c 'echo c >> %t/order.log'\n
+F fail.service|[Unit]\nAfter=c.service\n[Service]\nType=oneshot\nExecStart=/bin/sh -c 'echo fail >> %t/order.log; exit 1'\n
+F d.service|[Unit]\nAfter=fail.service\n[Service]\nExecStartPre=/bin/sh -c 'echo d >> %t/order.log'\nExecStart=/bin/sleep 30\nExecStopPost=/bin/sh -c 'echo stop-d >> %t/order.log'\n
+F w.service|[Unit]\nAfter=d.service\n[Service]\nType=oneshot\nExecStart=/bin/sh -c 'echo w >> %t/order.log'\n
+F boot.target.wants/w.service|
+F sock.socket|[Socket]\nListenStream=%t/sock.sock\nListenDatagram=%t/sock.dgram\nFileDescriptorName=mysock\n
+F sock.service|[Unit]\nAfter=w.service\n[Service]\nExecStartPre=/bin/sh -c 'echo sock >> %t/order.log'\nExecStart=/bin/sh -c 'echo $LISTEN_FDS $LISTEN_FDNAMES >> %t/sock.log; exec sleep 30'\nExecStopPost=/bin/sh -c 'echo stop-sock >> %t/order.log'\n
+F crit.service|[Unit]\nAfter=sock.service\nX-Atom-BootCritical=yes\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/sh -c 'echo crit >> %t/order.log'\nExecStop=/bin/sh -c 'echo stop-crit >> %t/order.log'\n
+F bad.service|[Service]\nNice=99\nExecStart=/bin/true\n
+L masked.service|/dev/null
+F t.timer|[Timer]\nOnBootSec=1h\n
+F t.service|[Service]\nType=oneshot\nExecStart=/bin/true\n
+F acc.socket|[Socket]\nListenStream=%t/acc.sock\nAccept=yes\nMaxConnections=2\n
+F acc@.service|[Service]\nStandardInput=socket\nStandardOutput=socket\nExecStart=/bin/sh -c 'read line; echo "got $line from %i"; echo to-the-log >&2'\n
+F e.service|[Unit]\nConflicts=d.service\n[Service]\nExecStartPre=/bin/sh -c 'echo e >> %t/order.log'\nExecStart=/bin/sleep 30\n
+F never-loaded.service|[Service]\nExecStart=/bin/true\n
+F badsock.socket|[Socket]\nListenStream=%t/order.log/x/y.sock\n
+F badsock.service|[Service]\nExecStart=/bin/sleep 30\n
+F later.target|[Unit]\nWants=badsock.socket badsock.service a.service\n

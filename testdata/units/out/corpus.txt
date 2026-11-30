@@ -1,0 +1,2039 @@
+unit atom-boot-success.service kind=service prefix=atom-boot-success instance= masked=false
+[Unit]
+Description=Atom Loops rootfs boot-success
+After=sinty-logind.service
+DefaultDependencies=no
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/atomd boot-success
+RemainAfterExit=yes
+[Install]
+WantedBy=graphical.target
+-- own specifiers
+unit atom-boot-success.service kind=service prefix=atom-boot-success instance= masked=false
+[Unit]
+Description=Atom Loops rootfs boot-success
+After=sinty-logind.service
+DefaultDependencies=no
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/atomd boot-success
+RemainAfterExit=yes
+[Install]
+WantedBy=graphical.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Atom Loops rootfs boot-success
+After=sinty-logind.service
+DefaultDependencies=no
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/atomd boot-success
+RemainAfterExit=yes
+[Install]
+WantedBy=graphical.target
+get Unit.Description="Atom Loops rootfs boot-success" true list=["Atom Loops rootfs boot-success"] words=["Atom" "Loops" "rootfs" "boot-success"]
+get Unit.After="sinty-logind.service" true list=["sinty-logind.service"] words=["sinty-logind.service"]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="graphical.target" true list=["graphical.target"] words=["graphical.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit atom-e2e.service kind=service prefix=atom-e2e instance= masked=false
+[Unit]
+ConditionPathExists=/etc/atom/dev.enabled
+Description=E2E observation harness (runs only with atom.e2e=<mode> on cmdline; inert otherwise)
+DefaultDependencies=no
+After=multi-user.target
+[Service]
+Type=oneshot
+ExecStart=-/bin/sh -c 'M=$(grep -oE "atom[.]e2e=[a-z0-9]+" /proc/cmdline | head -1 | cut -d= -f2); case "$M" in 1) /usr/libexec/atom-e2e-harness >/dev/ttyS0 2>&1;; integ) /usr/libexec/atom-e2e-integ >/dev/ttyS0 2>&1;; esac'
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+-- own specifiers
+unit atom-e2e.service kind=service prefix=atom-e2e instance= masked=false
+[Unit]
+ConditionPathExists=/etc/atom/dev.enabled
+Description=E2E observation harness (runs only with atom.e2e=<mode> on cmdline; inert otherwise)
+DefaultDependencies=no
+After=multi-user.target
+[Service]
+Type=oneshot
+ExecStart=-/bin/sh -c 'M=$(grep -oE "atom[.]e2e=[a-z0-9]+" /proc/cmdline | head -1 | cut -d= -f2); case "$M" in 1) /usr/libexec/atom-e2e-harness >/dev/ttyS0 2>&1;; integ) /usr/libexec/atom-e2e-integ >/dev/ttyS0 2>&1;; esac'
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+ConditionPathExists=/etc/atom/dev.enabled
+Description=E2E observation harness (runs only with atom.e2e=<mode> on cmdline; inert otherwise)
+DefaultDependencies=no
+After=multi-user.target
+[Service]
+Type=oneshot
+ExecStart=-/bin/sh -c 'M=$(grep -oE "atom[.]e2e=[a-z0-9]+" /proc/cmdline | head -1 | cut -d= -f2); case "$M" in 1) /usr/libexec/atom-e2e-harness >/dev/ttyS0 2>&1;; integ) /usr/libexec/atom-e2e-integ >/dev/ttyS0 2>&1;; esac'
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+get Unit.Description="E2E observation harness (runs only with atom.e2e=<mode> on cmdline; inert otherwise)" true list=["E2E observation harness (runs only with atom.e2e=<mode> on cmdline; inert otherwise)"] words=["E2E" "observation" "harness" "(runs" "only" "with" "atom.e2e=<mode>" "on" "cmdline;" "inert" "otherwise)"]
+get Unit.After="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit atom-fscrypt-de.service kind=service prefix=atom-fscrypt-de instance= masked=false
+[Unit]
+Description=Unlock the DE (device-key) fscrypt for system /var
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target basic.target
+RequiresMountsFor=/var
+ConditionPathExists=/var/lib/sinty/device.pub
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'mkdir -p /run/atom 2>/dev/null; /usr/bin/sintykey unlock-device --mount /var 2>/run/atom/.crypto-de.err; rc=$?; if [ $rc -ne 0 ]; then { echo "atom-fscrypt-de: device-key unlock FAILED rc=$rc ($(date 2>/dev/null))"; echo "--- sintykey stderr ---"; cat /run/atom/.crypto-de.err 2>/dev/null; } > /run/atom/crypto-error.txt 2>/dev/null; chmod 0644 /run/atom/crypto-error.txt 2>/dev/null; fi; rm -f /run/atom/.crypto-de.err 2>/dev/null; exit $rc'
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit atom-fscrypt-de.service kind=service prefix=atom-fscrypt-de instance= masked=false
+[Unit]
+Description=Unlock the DE (device-key) fscrypt for system /var
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target basic.target
+RequiresMountsFor=/var
+ConditionPathExists=/var/lib/sinty/device.pub
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'mkdir -p /run/atom 2>/dev/null; /usr/bin/sintykey unlock-device --mount /var 2>/run/atom/.crypto-de.err; rc=$?; if [ $rc -ne 0 ]; then { echo "atom-fscrypt-de: device-key unlock FAILED rc=$rc ($(date 2>/dev/null))"; echo "--- sintykey stderr ---"; cat /run/atom/.crypto-de.err 2>/dev/null; } > /run/atom/crypto-error.txt 2>/dev/null; chmod 0644 /run/atom/crypto-error.txt 2>/dev/null; fi; rm -f /run/atom/.crypto-de.err 2>/dev/null; exit $rc'
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Unlock the DE (device-key) fscrypt for system /var
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target basic.target
+RequiresMountsFor=/var
+ConditionPathExists=/var/lib/sinty/device.pub
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'mkdir -p /run/atom 2>/dev/null; /usr/bin/sintykey unlock-device --mount /var 2>/run/atom/.crypto-de.err; rc=$?; if [ $rc -ne 0 ]; then { echo "atom-fscrypt-de: device-key unlock FAILED rc=$rc ($(date 2>/dev/null))"; echo "--- sintykey stderr ---"; cat /run/atom/.crypto-de.err 2>/dev/null; } > /run/atom/crypto-error.txt 2>/dev/null; chmod 0644 /run/atom/crypto-error.txt 2>/dev/null; fi; rm -f /run/atom/.crypto-de.err 2>/dev/null; exit $rc'
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Unlock the DE (device-key) fscrypt for system /var" true list=["Unlock the DE (device-key) fscrypt for system /var"] words=["Unlock" "the" "DE" "(device-key)" "fscrypt" "for" "system" "/var"]
+get Unit.After="local-fs.target" true list=["local-fs.target"] words=["local-fs.target"]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit atom-hostname-setup.service kind=service prefix=atom-hostname-setup instance= masked=false
+[Unit]
+Description=Apply hostname (sinit hostname-setup)
+DefaultDependencies=no
+Before=sinty-logind.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/atom-hostname-setup
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit atom-hostname-setup.service kind=service prefix=atom-hostname-setup instance= masked=false
+[Unit]
+Description=Apply hostname (sinit hostname-setup)
+DefaultDependencies=no
+Before=sinty-logind.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/atom-hostname-setup
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Apply hostname (sinit hostname-setup)
+DefaultDependencies=no
+Before=sinty-logind.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/atom-hostname-setup
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Apply hostname (sinit hostname-setup)" true list=["Apply hostname (sinit hostname-setup)"] words=["Apply" "hostname" "(sinit" "hostname-setup)"]
+get Unit.After="" false list=[] words=[]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit atom-recovery.service kind=service prefix=atom-recovery instance= masked=false
+[Unit]
+Description=Sinty recovery agent (local API on /run/atom-recovery.sock)
+After=atom-fscrypt-de.service
+ConditionPathExists=/usr/bin/atom-recovery
+ConditionPathExists=/var/.atom-var
+[Service]
+Type=simple
+ExecStartPre=/usr/libexec/sinty-policy-setup
+ExecStart=/usr/bin/atom-recovery --mode serve --runtime --socket-group sinty-policy --root-pub /etc/atom-fw-root.pub
+Restart=always
+RestartSec=1
+[Install]
+WantedBy=multi-user.target
+-- own specifiers
+unit atom-recovery.service kind=service prefix=atom-recovery instance= masked=false
+[Unit]
+Description=Sinty recovery agent (local API on /run/atom-recovery.sock)
+After=atom-fscrypt-de.service
+ConditionPathExists=/usr/bin/atom-recovery
+ConditionPathExists=/var/.atom-var
+[Service]
+Type=simple
+ExecStartPre=/usr/libexec/sinty-policy-setup
+ExecStart=/usr/bin/atom-recovery --mode serve --runtime --socket-group sinty-policy --root-pub /etc/atom-fw-root.pub
+Restart=always
+RestartSec=1
+[Install]
+WantedBy=multi-user.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Sinty recovery agent (local API on /run/atom-recovery.sock)
+After=atom-fscrypt-de.service
+ConditionPathExists=/usr/bin/atom-recovery
+ConditionPathExists=/var/.atom-var
+[Service]
+Type=simple
+ExecStartPre=/usr/libexec/sinty-policy-setup
+ExecStart=/usr/bin/atom-recovery --mode serve --runtime --socket-group sinty-policy --root-pub /etc/atom-fw-root.pub
+Restart=always
+RestartSec=1
+[Install]
+WantedBy=multi-user.target
+get Unit.Description="Sinty recovery agent (local API on /run/atom-recovery.sock)" true list=["Sinty recovery agent (local API on /run/atom-recovery.sock)"] words=["Sinty" "recovery" "agent" "(local" "API" "on" "/run/atom-recovery.sock)"]
+get Unit.After="atom-fscrypt-de.service" true list=["atom-fscrypt-de.service"] words=["atom-fscrypt-de.service"]
+get Service.Restart="always" true list=["always"] words=["always"]
+get Service.Type="simple" true list=["simple"] words=["simple"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=1000000000/9 default=simple
+unit atom-vconsole-setup.service kind=service prefix=atom-vconsole-setup instance= masked=false
+[Unit]
+Description=Apply console keymap (sinit vconsole-setup)
+DefaultDependencies=no
+Before=sinty-logind.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/atom-vconsole-setup
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit atom-vconsole-setup.service kind=service prefix=atom-vconsole-setup instance= masked=false
+[Unit]
+Description=Apply console keymap (sinit vconsole-setup)
+DefaultDependencies=no
+Before=sinty-logind.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/atom-vconsole-setup
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Apply console keymap (sinit vconsole-setup)
+DefaultDependencies=no
+Before=sinty-logind.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/atom-vconsole-setup
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Apply console keymap (sinit vconsole-setup)" true list=["Apply console keymap (sinit vconsole-setup)"] words=["Apply" "console" "keymap" "(sinit" "vconsole-setup)"]
+get Unit.After="" false list=[] words=[]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit bluetooth.service kind=service prefix=bluetooth instance= masked=false
+[Unit]
+Description=Bluetooth service
+After=dbus.service
+[Service]
+Type=dbus
+BusName=org.bluez
+ExecStart=/usr/libexec/bluetooth/bluetoothd
+Restart=no
+[Install]
+WantedBy=multi-user.target
+-- own specifiers
+unit bluetooth.service kind=service prefix=bluetooth instance= masked=false
+[Unit]
+Description=Bluetooth service
+After=dbus.service
+[Service]
+Type=dbus
+BusName=org.bluez
+ExecStart=/usr/libexec/bluetooth/bluetoothd
+Restart=no
+[Install]
+WantedBy=multi-user.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Bluetooth service
+After=dbus.service
+[Service]
+Type=dbus
+BusName=org.bluez
+ExecStart=/usr/libexec/bluetooth/bluetoothd
+Restart=no
+[Install]
+WantedBy=multi-user.target
+get Unit.Description="Bluetooth service" true list=["Bluetooth service"] words=["Bluetooth" "service"]
+get Unit.After="dbus.service" true list=["dbus.service"] words=["dbus.service"]
+get Service.Restart="no" true list=["no"] words=["no"]
+get Service.Type="dbus" true list=["dbus"] words=["dbus"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=1000000000/9 default=dbus
+unit chrony.service kind=service prefix=chrony instance= masked=false
+[Unit]
+Description=Network time
+After=sinty-nm.service
+[Service]
+ExecStart=/bin/sh -c 'mkdir -p /var/lib/chrony /var/log/chrony /run/chrony && chown chrony:chrony /var/lib/chrony /var/log/chrony /run/chrony && exec /usr/sbin/chronyd -n'
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+-- own specifiers
+unit chrony.service kind=service prefix=chrony instance= masked=false
+[Unit]
+Description=Network time
+After=sinty-nm.service
+[Service]
+ExecStart=/bin/sh -c 'mkdir -p /var/lib/chrony /var/log/chrony /run/chrony && chown chrony:chrony /var/lib/chrony /var/log/chrony /run/chrony && exec /usr/sbin/chronyd -n'
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Network time
+After=sinty-nm.service
+[Service]
+ExecStart=/bin/sh -c 'mkdir -p /var/lib/chrony /var/log/chrony /run/chrony && chown chrony:chrony /var/lib/chrony /var/log/chrony /run/chrony && exec /usr/sbin/chronyd -n'
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+get Unit.Description="Network time" true list=["Network time"] words=["Network" "time"]
+get Unit.After="sinty-nm.service" true list=["sinty-nm.service"] words=["sinty-nm.service"]
+get Service.Restart="always" true list=["always"] words=["always"]
+get Service.Type="" false list=[] words=[]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=2000000000/9 default=simple
+unit crlf.service kind=service prefix=crlf instance= masked=false
+[Unit]
+Description=CRLF unit
+[Service]
+ExecStart=/bin/true
+-- own specifiers
+unit crlf.service kind=service prefix=crlf instance= masked=false
+[Unit]
+Description=CRLF unit
+[Service]
+ExecStart=/bin/true
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=CRLF unit
+[Service]
+ExecStart=/bin/true
+get Unit.Description="CRLF unit" true list=["CRLF unit"] words=["CRLF" "unit"]
+get Unit.After="" false list=[] words=[]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="" false list=[] words=[]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="" false list=[] words=[]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=1000000000/9 default=simple
+unit dbus.service kind=service prefix=dbus instance= masked=false
+[Unit]
+Description=D-Bus System Message Bus
+Before=basic.target
+After=sinty-rundir.service
+[Service]
+Type=dbus
+BusName=org.freedesktop.DBus
+ExecStartPre=/bin/sh -c 'mkdir -p /run/dbus'
+RuntimeDirectory=dbus
+WorkingDirectory=/usr/share/dbus-1
+ExecStart=/usr/bin/dbus-daemon --config-file=system.conf --nofork --nopidfile --syslog-only
+Restart=on-failure
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit dbus.service kind=service prefix=dbus instance= masked=false
+[Unit]
+Description=D-Bus System Message Bus
+Before=basic.target
+After=sinty-rundir.service
+[Service]
+Type=dbus
+BusName=org.freedesktop.DBus
+ExecStartPre=/bin/sh -c 'mkdir -p /run/dbus'
+RuntimeDirectory=dbus
+WorkingDirectory=/usr/share/dbus-1
+ExecStart=/usr/bin/dbus-daemon --config-file=system.conf --nofork --nopidfile --syslog-only
+Restart=on-failure
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=D-Bus System Message Bus
+Before=basic.target
+After=sinty-rundir.service
+[Service]
+Type=dbus
+BusName=org.freedesktop.DBus
+ExecStartPre=/bin/sh -c 'mkdir -p /run/dbus'
+RuntimeDirectory=dbus
+WorkingDirectory=/usr/share/dbus-1
+ExecStart=/usr/bin/dbus-daemon --config-file=system.conf --nofork --nopidfile --syslog-only
+Restart=on-failure
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="D-Bus System Message Bus" true list=["D-Bus System Message Bus"] words=["D-Bus" "System" "Message" "Bus"]
+get Unit.After="sinty-rundir.service" true list=["sinty-rundir.service"] words=["sinty-rundir.service"]
+get Service.Restart="on-failure" true list=["on-failure"] words=["on-failure"]
+get Service.Type="dbus" true list=["dbus"] words=["dbus"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=1000000000/9 default=dbus
+unit diag-console.service kind=service prefix=diag-console instance= masked=false
+[Unit]
+ConditionPathExists=/etc/atom/dev.enabled
+Description=Diagnostic root shell on tty1
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'stty sane </dev/tty1 2>/dev/null; exec /bin/sh -i <>/dev/tty1 1>&0 2>&1'
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+-- own specifiers
+unit diag-console.service kind=service prefix=diag-console instance= masked=false
+[Unit]
+ConditionPathExists=/etc/atom/dev.enabled
+Description=Diagnostic root shell on tty1
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'stty sane </dev/tty1 2>/dev/null; exec /bin/sh -i <>/dev/tty1 1>&0 2>&1'
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+ConditionPathExists=/etc/atom/dev.enabled
+Description=Diagnostic root shell on tty1
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'stty sane </dev/tty1 2>/dev/null; exec /bin/sh -i <>/dev/tty1 1>&0 2>&1'
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+get Unit.Description="Diagnostic root shell on tty1" true list=["Diagnostic root shell on tty1"] words=["Diagnostic" "root" "shell" "on" "tty1"]
+get Unit.After="" false list=[] words=[]
+get Service.Restart="always" true list=["always"] words=["always"]
+get Service.Type="simple" true list=["simple"] words=["simple"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=2000000000/9 default=simple
+unit firmware-probe.service kind=service prefix=firmware-probe instance= masked=false
+[Unit]
+Description=Firmware add-on OTA device-probe (confirm or roll back a candidate add-on)
+After=graphical.target
+DefaultDependencies=no
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/firmware-probe
+RemainAfterExit=yes
+[Install]
+WantedBy=graphical.target
+-- own specifiers
+unit firmware-probe.service kind=service prefix=firmware-probe instance= masked=false
+[Unit]
+Description=Firmware add-on OTA device-probe (confirm or roll back a candidate add-on)
+After=graphical.target
+DefaultDependencies=no
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/firmware-probe
+RemainAfterExit=yes
+[Install]
+WantedBy=graphical.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Firmware add-on OTA device-probe (confirm or roll back a candidate add-on)
+After=graphical.target
+DefaultDependencies=no
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/firmware-probe
+RemainAfterExit=yes
+[Install]
+WantedBy=graphical.target
+get Unit.Description="Firmware add-on OTA device-probe (confirm or roll back a candidate add-on)" true list=["Firmware add-on OTA device-probe (confirm or roll back a candidate add-on)"] words=["Firmware" "add-on" "OTA" "device-probe" "(confirm" "or" "roll" "back" "a" "candidate" "add-on)"]
+get Unit.After="graphical.target" true list=["graphical.target"] words=["graphical.target"]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="graphical.target" true list=["graphical.target"] words=["graphical.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit modules-load.service kind=service prefix=modules-load instance= masked=false
+[Unit]
+Description=Load essential kernel modules (GPU, wifi, audio, bluetooth)
+DefaultDependencies=no
+Before=basic.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=-/sbin/modprobe i915
+ExecStart=-/sbin/modprobe iwlwifi
+ExecStart=-/sbin/modprobe snd_hda_intel
+ExecStart=-/sbin/modprobe btusb
+ExecStart=-/sbin/modprobe kvm_intel
+ExecStart=-/sbin/modprobe kvm_amd
+ExecStart=-/bin/sh -c 'cat /etc/modules-load.d/*.conf /usr/lib/modules-load.d/*.conf 2>/dev/null | sed -e "s/#.*//" -e "s/;.*//" | xargs -r -n1 /sbin/modprobe -q'
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit modules-load.service kind=service prefix=modules-load instance= masked=false
+[Unit]
+Description=Load essential kernel modules (GPU, wifi, audio, bluetooth)
+DefaultDependencies=no
+Before=basic.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=-/sbin/modprobe i915
+ExecStart=-/sbin/modprobe iwlwifi
+ExecStart=-/sbin/modprobe snd_hda_intel
+ExecStart=-/sbin/modprobe btusb
+ExecStart=-/sbin/modprobe kvm_intel
+ExecStart=-/sbin/modprobe kvm_amd
+ExecStart=-/bin/sh -c 'cat /etc/modules-load.d/*.conf /usr/lib/modules-load.d/*.conf 2>/dev/null | sed -e "s/#.*//" -e "s/;.*//" | xargs -r -n1 /sbin/modprobe -q'
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Load essential kernel modules (GPU, wifi, audio, bluetooth)
+DefaultDependencies=no
+Before=basic.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=-/sbin/modprobe i915
+ExecStart=-/sbin/modprobe iwlwifi
+ExecStart=-/sbin/modprobe snd_hda_intel
+ExecStart=-/sbin/modprobe btusb
+ExecStart=-/sbin/modprobe kvm_intel
+ExecStart=-/sbin/modprobe kvm_amd
+ExecStart=-/bin/sh -c 'cat /etc/modules-load.d/*.conf /usr/lib/modules-load.d/*.conf 2>/dev/null | sed -e "s/#.*//" -e "s/;.*//" | xargs -r -n1 /sbin/modprobe -q'
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Load essential kernel modules (GPU, wifi, audio, bluetooth)" true list=["Load essential kernel modules (GPU, wifi, audio, bluetooth)"] words=["Load" "essential" "kernel" "modules" "(GPU," "wifi," "audio," "bluetooth)"]
+get Unit.After="" false list=[] words=[]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit nvidia-driver-activate.service kind=service prefix=nvidia-driver-activate instance= masked=false
+[Unit]
+Description=Activate the NVIDIA driver add-on (kernel-matched proprietary bundle)
+DefaultDependencies=no
+After=sinty-devd.service
+Before=basic.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nvidia-driver-activate
+RemainAfterExit=yes
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit nvidia-driver-activate.service kind=service prefix=nvidia-driver-activate instance= masked=false
+[Unit]
+Description=Activate the NVIDIA driver add-on (kernel-matched proprietary bundle)
+DefaultDependencies=no
+After=sinty-devd.service
+Before=basic.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nvidia-driver-activate
+RemainAfterExit=yes
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Activate the NVIDIA driver add-on (kernel-matched proprietary bundle)
+DefaultDependencies=no
+After=sinty-devd.service
+Before=basic.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nvidia-driver-activate
+RemainAfterExit=yes
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Activate the NVIDIA driver add-on (kernel-matched proprietary bundle)" true list=["Activate the NVIDIA driver add-on (kernel-matched proprietary bundle)"] words=["Activate" "the" "NVIDIA" "driver" "add-on" "(kernel-matched" "proprietary" "bundle)"]
+get Unit.After="sinty-devd.service" true list=["sinty-devd.service"] words=["sinty-devd.service"]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit odd@.service kind=service prefix=odd instance= masked=false
+[Unit]
+Description=Instance %i of %p (%n) at %t for %u/%U in %h, 100%% sure, %z unknown, trailing %
+Documentation=man:odd(8)      https://example.org/a    https://example.org/b
+After=network.target   time.target
+After=
+After=late.target
+[Service]
+ExecStart=/usr/bin/odd --file %f --name %N --inst %I     --last
+Restart=on-failure
+RestartSec=1min 30s
+TimeoutStopSec=infinity
+Nice=-5
+RemainAfterExit=YES
+Environment=A=1 "B=two words"
+Environment=C=3
+[Install]
+WantedBy=multi-user.target
+Continued=yes
+warning: line 3: assignment before any section: "Stray=before any section"
+warning: line 12: not a key=value line: "not an assignment"
+warning: line 13: malformed section header "[Broken"
+-- own specifiers
+unit odd@.service kind=service prefix=odd instance= masked=false
+[Unit]
+Description=Instance  of odd (odd@.service) at /run for root/0 in /root, 100% sure, %z unknown, trailing %
+Documentation=man:odd(8)      https://example.org/a    https://example.org/b
+After=network.target   time.target
+After=
+After=late.target
+[Service]
+ExecStart=/usr/bin/odd --file /odd --name odd@.service --inst      --last
+Restart=on-failure
+RestartSec=1min 30s
+TimeoutStopSec=infinity
+Nice=-5
+RemainAfterExit=YES
+Environment=A=1 "B=two words"
+Environment=C=3
+[Install]
+WantedBy=multi-user.target
+Continued=yes
+warning: line 3: assignment before any section: "Stray=before any section"
+warning: line 12: not a key=value line: "not an assignment"
+warning: line 13: malformed section header "[Broken"
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Instance my-inst\x2dx of odd (odd@my-inst\x2dx.service) at /run/user/1000 for u/1000 in /home/u, 100% sure, %z unknown, trailing %
+Documentation=man:odd(8)      https://example.org/a    https://example.org/b
+After=network.target   time.target
+After=
+After=late.target
+[Service]
+ExecStart=/usr/bin/odd --file /my/inst-x --name odd@my/inst-x.service --inst my/inst-x     --last
+Restart=on-failure
+RestartSec=1min 30s
+TimeoutStopSec=infinity
+Nice=-5
+RemainAfterExit=YES
+Environment=A=1 "B=two words"
+Environment=C=3
+[Install]
+WantedBy=multi-user.target
+Continued=yes
+warning: line 3: assignment before any section: "Stray=before any section"
+warning: line 12: not a key=value line: "not an assignment"
+warning: line 13: malformed section header "[Broken"
+get Unit.Description="Instance  of odd (odd@.service) at /run for root/0 in /root, 100% sure, %z unknown, trailing %" true list=["Instance  of odd (odd@.service) at /run for root/0 in /root, 100% sure, %z unknown, trailing %"] words=["Instance" "of" "odd" "(odd@.service)" "at" "/run" "for" "root/0" "in" "/root," "100%" "sure," "%z" "unknown," "trailing" "%"]
+get Unit.After="late.target" true list=["late.target"] words=["late.target"]
+get Service.Restart="on-failure" true list=["on-failure"] words=["on-failure"]
+get Service.Type="" false list=[] words=[]
+get Service.Environment="C=3" true list=["A=1 \"B=two words\"" "C=3"] words=["A=1" "\"B=two" "words\"" "C=3"]
+get Install.WantedBy="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=-5/7 dur=90000000000/0 default=simple
+unit polkit.service kind=service prefix=polkit instance= masked=false
+[Unit]
+Description=Authorization Manager (polkit)
+After=dbus.service
+ConditionPathExists=/usr/lib/polkit-1/polkitd
+[Service]
+Type=simple
+ExecStart=/usr/lib/polkit-1/polkitd --no-debug
+Restart=on-failure
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit polkit.service kind=service prefix=polkit instance= masked=false
+[Unit]
+Description=Authorization Manager (polkit)
+After=dbus.service
+ConditionPathExists=/usr/lib/polkit-1/polkitd
+[Service]
+Type=simple
+ExecStart=/usr/lib/polkit-1/polkitd --no-debug
+Restart=on-failure
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Authorization Manager (polkit)
+After=dbus.service
+ConditionPathExists=/usr/lib/polkit-1/polkitd
+[Service]
+Type=simple
+ExecStart=/usr/lib/polkit-1/polkitd --no-debug
+Restart=on-failure
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Authorization Manager (polkit)" true list=["Authorization Manager (polkit)"] words=["Authorization" "Manager" "(polkit)"]
+get Unit.After="dbus.service" true list=["dbus.service"] words=["dbus.service"]
+get Service.Restart="on-failure" true list=["on-failure"] words=["on-failure"]
+get Service.Type="simple" true list=["simple"] words=["simple"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=1000000000/9 default=simple
+unit root-vt.service kind=service prefix=root-vt instance= masked=false
+[Unit]
+ConditionPathExists=/etc/atom/dev.enabled
+Description=Dev root shell on tty2
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'stty sane </dev/tty2 2>/dev/null; exec /bin/sh -i <>/dev/tty2 1>&0 2>&1'
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+-- own specifiers
+unit root-vt.service kind=service prefix=root-vt instance= masked=false
+[Unit]
+ConditionPathExists=/etc/atom/dev.enabled
+Description=Dev root shell on tty2
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'stty sane </dev/tty2 2>/dev/null; exec /bin/sh -i <>/dev/tty2 1>&0 2>&1'
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+ConditionPathExists=/etc/atom/dev.enabled
+Description=Dev root shell on tty2
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'stty sane </dev/tty2 2>/dev/null; exec /bin/sh -i <>/dev/tty2 1>&0 2>&1'
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+get Unit.Description="Dev root shell on tty2" true list=["Dev root shell on tty2"] words=["Dev" "root" "shell" "on" "tty2"]
+get Unit.After="" false list=[] words=[]
+get Service.Restart="always" true list=["always"] words=["always"]
+get Service.Type="simple" true list=["simple"] words=["simple"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=2000000000/9 default=simple
+unit sealedlogd.service kind=service prefix=sealedlogd instance= masked=false
+[Unit]
+Description=Sealed boot and session log
+DefaultDependencies=no
+Before=atom-boot-success.service sinty-logind.service updated.service six-bridge.service
+[Service]
+Type=simple
+ExecStart=/usr/libexec/sealedlogd serve
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+-- own specifiers
+unit sealedlogd.service kind=service prefix=sealedlogd instance= masked=false
+[Unit]
+Description=Sealed boot and session log
+DefaultDependencies=no
+Before=atom-boot-success.service sinty-logind.service updated.service six-bridge.service
+[Service]
+Type=simple
+ExecStart=/usr/libexec/sealedlogd serve
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Sealed boot and session log
+DefaultDependencies=no
+Before=atom-boot-success.service sinty-logind.service updated.service six-bridge.service
+[Service]
+Type=simple
+ExecStart=/usr/libexec/sealedlogd serve
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+get Unit.Description="Sealed boot and session log" true list=["Sealed boot and session log"] words=["Sealed" "boot" "and" "session" "log"]
+get Unit.After="" false list=[] words=[]
+get Service.Restart="always" true list=["always"] words=["always"]
+get Service.Type="simple" true list=["simple"] words=["simple"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=2000000000/9 default=simple
+unit singularity-boot-splash.service kind=service prefix=singularity-boot-splash instance= masked=false
+[Unit]
+Description=Singularity boot splash
+DefaultDependencies=no
+After=sinty-devd.service sinty-logind.service
+Wants=sinty-logind.service
+[Service]
+Type=simple
+ExecStart=/usr/bin/singularity-boot-splash-launch
+Restart=no
+StandardOutput=journal
+StandardError=journal
+KillMode=mixed
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit singularity-boot-splash.service kind=service prefix=singularity-boot-splash instance= masked=false
+[Unit]
+Description=Singularity boot splash
+DefaultDependencies=no
+After=sinty-devd.service sinty-logind.service
+Wants=sinty-logind.service
+[Service]
+Type=simple
+ExecStart=/usr/bin/singularity-boot-splash-launch
+Restart=no
+StandardOutput=journal
+StandardError=journal
+KillMode=mixed
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Singularity boot splash
+DefaultDependencies=no
+After=sinty-devd.service sinty-logind.service
+Wants=sinty-logind.service
+[Service]
+Type=simple
+ExecStart=/usr/bin/singularity-boot-splash-launch
+Restart=no
+StandardOutput=journal
+StandardError=journal
+KillMode=mixed
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Singularity boot splash" true list=["Singularity boot splash"] words=["Singularity" "boot" "splash"]
+get Unit.After="sinty-devd.service sinty-logind.service" true list=["sinty-devd.service sinty-logind.service"] words=["sinty-devd.service" "sinty-logind.service"]
+get Service.Restart="no" true list=["no"] words=["no"]
+get Service.Type="simple" true list=["simple"] words=["simple"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=1000000000/9 default=simple
+unit singularity-compositor.service kind=service prefix=singularity-compositor instance= masked=false
+[Unit]
+Description=Singularity persistent Wayland compositor
+After=sinty-logind.service sinty-devd.service
+ConditionPathExists=/run/atom/installed
+[Service]
+Type=notify
+WatchdogSec=30
+User=greeter
+Group=singularity-session
+RuntimeDirectory=singularity
+RuntimeDirectoryMode=0770
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/singularity-compositor
+Restart=always
+Nice=-10
+CPUWeight=1000
+RestartSec=1
+[Install]
+WantedBy=graphical.target
+-- own specifiers
+unit singularity-compositor.service kind=service prefix=singularity-compositor instance= masked=false
+[Unit]
+Description=Singularity persistent Wayland compositor
+After=sinty-logind.service sinty-devd.service
+ConditionPathExists=/run/atom/installed
+[Service]
+Type=notify
+WatchdogSec=30
+User=greeter
+Group=singularity-session
+RuntimeDirectory=singularity
+RuntimeDirectoryMode=0770
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/singularity-compositor
+Restart=always
+Nice=-10
+CPUWeight=1000
+RestartSec=1
+[Install]
+WantedBy=graphical.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Singularity persistent Wayland compositor
+After=sinty-logind.service sinty-devd.service
+ConditionPathExists=/run/atom/installed
+[Service]
+Type=notify
+WatchdogSec=30
+User=greeter
+Group=singularity-session
+RuntimeDirectory=singularity
+RuntimeDirectoryMode=0770
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/singularity-compositor
+Restart=always
+Nice=-10
+CPUWeight=1000
+RestartSec=1
+[Install]
+WantedBy=graphical.target
+get Unit.Description="Singularity persistent Wayland compositor" true list=["Singularity persistent Wayland compositor"] words=["Singularity" "persistent" "Wayland" "compositor"]
+get Unit.After="sinty-logind.service sinty-devd.service" true list=["sinty-logind.service sinty-devd.service"] words=["sinty-logind.service" "sinty-devd.service"]
+get Service.Restart="always" true list=["always"] words=["always"]
+get Service.Type="notify" true list=["notify"] words=["notify"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="graphical.target" true list=["graphical.target"] words=["graphical.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=-10/7 dur=1000000000/9 default=notify
+unit singularity-logcollect.service kind=service prefix=singularity-logcollect instance= masked=false
+[Unit]
+Description=Sinty log collector to a removable SINTYLOGS partition
+DefaultDependencies=no
+After=sinty-devd.service
+[Service]
+ExecStart=/usr/bin/singularity-logcollect
+Restart=on-failure
+RestartSec=2
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit singularity-logcollect.service kind=service prefix=singularity-logcollect instance= masked=false
+[Unit]
+Description=Sinty log collector to a removable SINTYLOGS partition
+DefaultDependencies=no
+After=sinty-devd.service
+[Service]
+ExecStart=/usr/bin/singularity-logcollect
+Restart=on-failure
+RestartSec=2
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Sinty log collector to a removable SINTYLOGS partition
+DefaultDependencies=no
+After=sinty-devd.service
+[Service]
+ExecStart=/usr/bin/singularity-logcollect
+Restart=on-failure
+RestartSec=2
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Sinty log collector to a removable SINTYLOGS partition" true list=["Sinty log collector to a removable SINTYLOGS partition"] words=["Sinty" "log" "collector" "to" "a" "removable" "SINTYLOGS" "partition"]
+get Unit.After="sinty-devd.service" true list=["sinty-devd.service"] words=["sinty-devd.service"]
+get Service.Restart="on-failure" true list=["on-failure"] words=["on-failure"]
+get Service.Type="" false list=[] words=[]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=2000000000/9 default=simple
+unit singularity-render-setup.service kind=service prefix=singularity-render-setup instance= masked=false
+[Unit]
+Description=Select software GL rendering when no GPU is present
+DefaultDependencies=no
+After=sinty-devd.service
+Before=sinty-logind.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/singularity-render-setup
+[Install]
+WantedBy=multi-user.target
+-- own specifiers
+unit singularity-render-setup.service kind=service prefix=singularity-render-setup instance= masked=false
+[Unit]
+Description=Select software GL rendering when no GPU is present
+DefaultDependencies=no
+After=sinty-devd.service
+Before=sinty-logind.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/singularity-render-setup
+[Install]
+WantedBy=multi-user.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Select software GL rendering when no GPU is present
+DefaultDependencies=no
+After=sinty-devd.service
+Before=sinty-logind.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/singularity-render-setup
+[Install]
+WantedBy=multi-user.target
+get Unit.Description="Select software GL rendering when no GPU is present" true list=["Select software GL rendering when no GPU is present"] words=["Select" "software" "GL" "rendering" "when" "no" "GPU" "is" "present"]
+get Unit.After="sinty-devd.service" true list=["sinty-devd.service"] words=["sinty-devd.service"]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit sinty-device-late.service kind=service prefix=sinty-device-late instance= masked=false
+[Unit]
+Description=Bring up device hardware that waits for the system to settle
+After=sinty-device-setup.service
+[Service]
+Type=simple
+ExecStart=/usr/bin/sinty-device-profile late
+[Install]
+WantedBy=multi-user.target
+-- own specifiers
+unit sinty-device-late.service kind=service prefix=sinty-device-late instance= masked=false
+[Unit]
+Description=Bring up device hardware that waits for the system to settle
+After=sinty-device-setup.service
+[Service]
+Type=simple
+ExecStart=/usr/bin/sinty-device-profile late
+[Install]
+WantedBy=multi-user.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Bring up device hardware that waits for the system to settle
+After=sinty-device-setup.service
+[Service]
+Type=simple
+ExecStart=/usr/bin/sinty-device-profile late
+[Install]
+WantedBy=multi-user.target
+get Unit.Description="Bring up device hardware that waits for the system to settle" true list=["Bring up device hardware that waits for the system to settle"] words=["Bring" "up" "device" "hardware" "that" "waits" "for" "the" "system" "to" "settle"]
+get Unit.After="sinty-device-setup.service" true list=["sinty-device-setup.service"] words=["sinty-device-setup.service"]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="simple" true list=["simple"] words=["simple"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=1000000000/9 default=simple
+unit sinty-device-profile.service kind=service prefix=sinty-device-profile instance= masked=false
+[Unit]
+Description=Apply the device profile before devices are probed
+DefaultDependencies=no
+Before=sinty-devd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sinty-device-profile apply
+RemainAfterExit=yes
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit sinty-device-profile.service kind=service prefix=sinty-device-profile instance= masked=false
+[Unit]
+Description=Apply the device profile before devices are probed
+DefaultDependencies=no
+Before=sinty-devd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sinty-device-profile apply
+RemainAfterExit=yes
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Apply the device profile before devices are probed
+DefaultDependencies=no
+Before=sinty-devd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sinty-device-profile apply
+RemainAfterExit=yes
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Apply the device profile before devices are probed" true list=["Apply the device profile before devices are probed"] words=["Apply" "the" "device" "profile" "before" "devices" "are" "probed"]
+get Unit.After="" false list=[] words=[]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit sinty-device-setup.service kind=service prefix=sinty-device-setup instance= masked=false
+[Unit]
+Description=Bring up device-specific hardware once devices are probed
+After=sinty-devd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sinty-device-profile setup
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+-- own specifiers
+unit sinty-device-setup.service kind=service prefix=sinty-device-setup instance= masked=false
+[Unit]
+Description=Bring up device-specific hardware once devices are probed
+After=sinty-devd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sinty-device-profile setup
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Bring up device-specific hardware once devices are probed
+After=sinty-devd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sinty-device-profile setup
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target
+get Unit.Description="Bring up device-specific hardware once devices are probed" true list=["Bring up device-specific hardware once devices are probed"] words=["Bring" "up" "device-specific" "hardware" "once" "devices" "are" "probed"]
+get Unit.After="sinty-devd.service" true list=["sinty-devd.service"] words=["sinty-devd.service"]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit sinty-gpu-driver.service kind=service prefix=sinty-gpu-driver instance= masked=false
+[Unit]
+Description=Apply the chosen graphics driver before devices are probed
+DefaultDependencies=no
+Before=sinty-devd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sinty-gpu-driver sync
+RemainAfterExit=yes
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit sinty-gpu-driver.service kind=service prefix=sinty-gpu-driver instance= masked=false
+[Unit]
+Description=Apply the chosen graphics driver before devices are probed
+DefaultDependencies=no
+Before=sinty-devd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sinty-gpu-driver sync
+RemainAfterExit=yes
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Apply the chosen graphics driver before devices are probed
+DefaultDependencies=no
+Before=sinty-devd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sinty-gpu-driver sync
+RemainAfterExit=yes
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Apply the chosen graphics driver before devices are probed" true list=["Apply the chosen graphics driver before devices are probed"] words=["Apply" "the" "chosen" "graphics" "driver" "before" "devices" "are" "probed"]
+get Unit.After="" false list=[] words=[]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit sinty-logkeep.service kind=service prefix=sinty-logkeep instance= masked=false
+[Unit]
+Description=Keep the kernel and compositor logs of the last boots on disk
+DefaultDependencies=no
+After=sealedlogd.service atom-fscrypt-de.service
+Before=singularity-compositor.service
+[Service]
+Type=simple
+ExecStart=/usr/lib/sinit/sinit logkeep
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+-- own specifiers
+unit sinty-logkeep.service kind=service prefix=sinty-logkeep instance= masked=false
+[Unit]
+Description=Keep the kernel and compositor logs of the last boots on disk
+DefaultDependencies=no
+After=sealedlogd.service atom-fscrypt-de.service
+Before=singularity-compositor.service
+[Service]
+Type=simple
+ExecStart=/usr/lib/sinit/sinit logkeep
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Keep the kernel and compositor logs of the last boots on disk
+DefaultDependencies=no
+After=sealedlogd.service atom-fscrypt-de.service
+Before=singularity-compositor.service
+[Service]
+Type=simple
+ExecStart=/usr/lib/sinit/sinit logkeep
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=multi-user.target
+get Unit.Description="Keep the kernel and compositor logs of the last boots on disk" true list=["Keep the kernel and compositor logs of the last boots on disk"] words=["Keep" "the" "kernel" "and" "compositor" "logs" "of" "the" "last" "boots" "on" "disk"]
+get Unit.After="sealedlogd.service atom-fscrypt-de.service" true list=["sealedlogd.service atom-fscrypt-de.service"] words=["sealedlogd.service" "atom-fscrypt-de.service"]
+get Service.Restart="always" true list=["always"] words=["always"]
+get Service.Type="simple" true list=["simple"] words=["simple"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=2000000000/9 default=simple
+unit sinty-loopback.service kind=service prefix=sinty-loopback instance= masked=false
+[Unit]
+Description=Bring up the loopback interface
+DefaultDependencies=no
+Before=sysinit.target network-pre.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/ip link set lo up
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit sinty-loopback.service kind=service prefix=sinty-loopback instance= masked=false
+[Unit]
+Description=Bring up the loopback interface
+DefaultDependencies=no
+Before=sysinit.target network-pre.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/ip link set lo up
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Bring up the loopback interface
+DefaultDependencies=no
+Before=sysinit.target network-pre.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/ip link set lo up
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Bring up the loopback interface" true list=["Bring up the loopback interface"] words=["Bring" "up" "the" "loopback" "interface"]
+get Unit.After="" false list=[] words=[]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit sinty-modem-recovery.service kind=service prefix=sinty-modem-recovery instance= masked=false
+[Unit]
+Description=Sinty cellular modem recovery
+After=dbus.service
+ConditionPathExists=/run/sinty/modem.conf
+[Service]
+Type=dbus
+Environment=DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+BusName=dev.sinty.Modem1
+ExecStart=/usr/bin/sinty-modemd recovery
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+-- own specifiers
+unit sinty-modem-recovery.service kind=service prefix=sinty-modem-recovery instance= masked=false
+[Unit]
+Description=Sinty cellular modem recovery
+After=dbus.service
+ConditionPathExists=/run/sinty/modem.conf
+[Service]
+Type=dbus
+Environment=DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+BusName=dev.sinty.Modem1
+ExecStart=/usr/bin/sinty-modemd recovery
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Sinty cellular modem recovery
+After=dbus.service
+ConditionPathExists=/run/sinty/modem.conf
+[Service]
+Type=dbus
+Environment=DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+BusName=dev.sinty.Modem1
+ExecStart=/usr/bin/sinty-modemd recovery
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+get Unit.Description="Sinty cellular modem recovery" true list=["Sinty cellular modem recovery"] words=["Sinty" "cellular" "modem" "recovery"]
+get Unit.After="dbus.service" true list=["dbus.service"] words=["dbus.service"]
+get Service.Restart="on-failure" true list=["on-failure"] words=["on-failure"]
+get Service.Type="dbus" true list=["dbus"] words=["dbus"]
+get Service.Environment="DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket" true list=["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"] words=["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"]
+get Install.WantedBy="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=5000000000/9 default=dbus
+unit sinty-modem-stack.service kind=service prefix=sinty-modem-stack instance= masked=false
+[Unit]
+Description=Sinty cellular modem bring-up
+After=sinty-device-profile.service sinty-device-setup.service
+ConditionPathExists=/run/sinty/modem.conf
+[Service]
+Type=notify
+ExecStart=/usr/bin/sinty-modemd stack
+TimeoutStartSec=300
+KillMode=mixed
+Restart=no
+-- own specifiers
+unit sinty-modem-stack.service kind=service prefix=sinty-modem-stack instance= masked=false
+[Unit]
+Description=Sinty cellular modem bring-up
+After=sinty-device-profile.service sinty-device-setup.service
+ConditionPathExists=/run/sinty/modem.conf
+[Service]
+Type=notify
+ExecStart=/usr/bin/sinty-modemd stack
+TimeoutStartSec=300
+KillMode=mixed
+Restart=no
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Sinty cellular modem bring-up
+After=sinty-device-profile.service sinty-device-setup.service
+ConditionPathExists=/run/sinty/modem.conf
+[Service]
+Type=notify
+ExecStart=/usr/bin/sinty-modemd stack
+TimeoutStartSec=300
+KillMode=mixed
+Restart=no
+get Unit.Description="Sinty cellular modem bring-up" true list=["Sinty cellular modem bring-up"] words=["Sinty" "cellular" "modem" "bring-up"]
+get Unit.After="sinty-device-profile.service sinty-device-setup.service" true list=["sinty-device-profile.service sinty-device-setup.service"] words=["sinty-device-profile.service" "sinty-device-setup.service"]
+get Service.Restart="no" true list=["no"] words=["no"]
+get Service.Type="notify" true list=["notify"] words=["notify"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="" false list=[] words=[]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=1000000000/9 default=notify
+unit sinty-modemd.service kind=service prefix=sinty-modemd instance= masked=false
+[Unit]
+Description=Sinty cellular modem service (ModemManager-compatible)
+Requires=sinty-modem-stack.service
+After=dbus.service sinty-modem-stack.service
+ConditionPathExists=/run/sinty/modem.conf
+[Service]
+Type=dbus
+Environment=DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+BusName=org.freedesktop.ModemManager1
+ExecStart=/usr/bin/sinty-modemd
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+-- own specifiers
+unit sinty-modemd.service kind=service prefix=sinty-modemd instance= masked=false
+[Unit]
+Description=Sinty cellular modem service (ModemManager-compatible)
+Requires=sinty-modem-stack.service
+After=dbus.service sinty-modem-stack.service
+ConditionPathExists=/run/sinty/modem.conf
+[Service]
+Type=dbus
+Environment=DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+BusName=org.freedesktop.ModemManager1
+ExecStart=/usr/bin/sinty-modemd
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Sinty cellular modem service (ModemManager-compatible)
+Requires=sinty-modem-stack.service
+After=dbus.service sinty-modem-stack.service
+ConditionPathExists=/run/sinty/modem.conf
+[Service]
+Type=dbus
+Environment=DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+BusName=org.freedesktop.ModemManager1
+ExecStart=/usr/bin/sinty-modemd
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+get Unit.Description="Sinty cellular modem service (ModemManager-compatible)" true list=["Sinty cellular modem service (ModemManager-compatible)"] words=["Sinty" "cellular" "modem" "service" "(ModemManager-compatible)"]
+get Unit.After="dbus.service sinty-modem-stack.service" true list=["dbus.service sinty-modem-stack.service"] words=["dbus.service" "sinty-modem-stack.service"]
+get Service.Restart="on-failure" true list=["on-failure"] words=["on-failure"]
+get Service.Type="dbus" true list=["dbus"] words=["dbus"]
+get Service.Environment="DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket" true list=["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"] words=["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"]
+get Install.WantedBy="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=5000000000/9 default=dbus
+unit sinty-nm.service kind=service prefix=sinty-nm instance= masked=false
+[Unit]
+Description=Sinty Network Manager (NetworkManager-compatible)
+Documentation=https://github.com/mirkobrombin/sinty-nm
+After=dbus.service
+Wants=iwd.service
+After=iwd.service
+[Service]
+Type=dbus
+Environment=DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+BusName=org.freedesktop.NetworkManager
+ExecStart=/usr/bin/sinty-nmd
+Restart=on-failure
+RestartSec=1
+[Install]
+WantedBy=multi-user.target
+-- own specifiers
+unit sinty-nm.service kind=service prefix=sinty-nm instance= masked=false
+[Unit]
+Description=Sinty Network Manager (NetworkManager-compatible)
+Documentation=https://github.com/mirkobrombin/sinty-nm
+After=dbus.service
+Wants=iwd.service
+After=iwd.service
+[Service]
+Type=dbus
+Environment=DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+BusName=org.freedesktop.NetworkManager
+ExecStart=/usr/bin/sinty-nmd
+Restart=on-failure
+RestartSec=1
+[Install]
+WantedBy=multi-user.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Sinty Network Manager (NetworkManager-compatible)
+Documentation=https://github.com/mirkobrombin/sinty-nm
+After=dbus.service
+Wants=iwd.service
+After=iwd.service
+[Service]
+Type=dbus
+Environment=DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket
+BusName=org.freedesktop.NetworkManager
+ExecStart=/usr/bin/sinty-nmd
+Restart=on-failure
+RestartSec=1
+[Install]
+WantedBy=multi-user.target
+get Unit.Description="Sinty Network Manager (NetworkManager-compatible)" true list=["Sinty Network Manager (NetworkManager-compatible)"] words=["Sinty" "Network" "Manager" "(NetworkManager-compatible)"]
+get Unit.After="iwd.service" true list=["dbus.service" "iwd.service"] words=["dbus.service" "iwd.service"]
+get Service.Restart="on-failure" true list=["on-failure"] words=["on-failure"]
+get Service.Type="dbus" true list=["dbus"] words=["dbus"]
+get Service.Environment="DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket" true list=["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"] words=["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"]
+get Install.WantedBy="multi-user.target" true list=["multi-user.target"] words=["multi-user.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=1000000000/9 default=dbus
+unit sinty-pind.service kind=service prefix=sinty-pind instance= masked=false
+[Unit]
+Description=Sinty PIN change broker (unprivileged desktop session -> re-seal via sintykey)
+After=sinty-recoverd.service
+ConditionPathExists=/usr/libexec/sinty-pind
+[Service]
+Type=simple
+ExecStart=/usr/libexec/sinty-pind
+Restart=always
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit sinty-pind.service kind=service prefix=sinty-pind instance= masked=false
+[Unit]
+Description=Sinty PIN change broker (unprivileged desktop session -> re-seal via sintykey)
+After=sinty-recoverd.service
+ConditionPathExists=/usr/libexec/sinty-pind
+[Service]
+Type=simple
+ExecStart=/usr/libexec/sinty-pind
+Restart=always
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Sinty PIN change broker (unprivileged desktop session -> re-seal via sintykey)
+After=sinty-recoverd.service
+ConditionPathExists=/usr/libexec/sinty-pind
+[Service]
+Type=simple
+ExecStart=/usr/libexec/sinty-pind
+Restart=always
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Sinty PIN change broker (unprivileged desktop session -> re-seal via sintykey)" true list=["Sinty PIN change broker (unprivileged desktop session -> re-seal via sintykey)"] words=["Sinty" "PIN" "change" "broker" "(unprivileged" "desktop" "session" "->" "re-seal" "via" "sintykey)"]
+get Unit.After="sinty-recoverd.service" true list=["sinty-recoverd.service"] words=["sinty-recoverd.service"]
+get Service.Restart="always" true list=["always"] words=["always"]
+get Service.Type="simple" true list=["simple"] words=["simple"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=1000000000/9 default=simple
+unit sinty-pstore.service kind=service prefix=sinty-pstore instance= masked=false
+[Unit]
+Description=Save kernel crash records from pstore
+After=local-fs.target sealedlogd.service
+Wants=local-fs.target
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/sinty-pstore-save
+[Install]
+WantedBy=graphical.target
+-- own specifiers
+unit sinty-pstore.service kind=service prefix=sinty-pstore instance= masked=false
+[Unit]
+Description=Save kernel crash records from pstore
+After=local-fs.target sealedlogd.service
+Wants=local-fs.target
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/sinty-pstore-save
+[Install]
+WantedBy=graphical.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Save kernel crash records from pstore
+After=local-fs.target sealedlogd.service
+Wants=local-fs.target
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/sinty-pstore-save
+[Install]
+WantedBy=graphical.target
+get Unit.Description="Save kernel crash records from pstore" true list=["Save kernel crash records from pstore"] words=["Save" "kernel" "crash" "records" "from" "pstore"]
+get Unit.After="local-fs.target sealedlogd.service" true list=["local-fs.target sealedlogd.service"] words=["local-fs.target" "sealedlogd.service"]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="graphical.target" true list=["graphical.target"] words=["graphical.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=1000000000/9 default=oneshot
+unit sinty-recoverd.service kind=service prefix=sinty-recoverd instance= masked=false
+[Unit]
+Description=Sinty recovery broker (pre-login recovery escape hatch)
+Before=sinty-logind.service
+ConditionPathExists=/usr/libexec/sinty-recoverd
+[Service]
+Type=simple
+ExecStart=/usr/libexec/sinty-recoverd
+Restart=always
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit sinty-recoverd.service kind=service prefix=sinty-recoverd instance= masked=false
+[Unit]
+Description=Sinty recovery broker (pre-login recovery escape hatch)
+Before=sinty-logind.service
+ConditionPathExists=/usr/libexec/sinty-recoverd
+[Service]
+Type=simple
+ExecStart=/usr/libexec/sinty-recoverd
+Restart=always
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Sinty recovery broker (pre-login recovery escape hatch)
+Before=sinty-logind.service
+ConditionPathExists=/usr/libexec/sinty-recoverd
+[Service]
+Type=simple
+ExecStart=/usr/libexec/sinty-recoverd
+Restart=always
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Sinty recovery broker (pre-login recovery escape hatch)" true list=["Sinty recovery broker (pre-login recovery escape hatch)"] words=["Sinty" "recovery" "broker" "(pre-login" "recovery" "escape" "hatch)"]
+get Unit.After="" false list=[] words=[]
+get Service.Restart="always" true list=["always"] words=["always"]
+get Service.Type="simple" true list=["simple"] words=["simple"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=1000000000/9 default=simple
+unit sinty-rundir.service kind=service prefix=sinty-rundir instance= masked=false
+[Unit]
+Description=Create /run/sinty session registry + /run/sintykey secret scratch dir
+DefaultDependencies=no
+Before=sysinit.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/sintykey mkdirs
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit sinty-rundir.service kind=service prefix=sinty-rundir instance= masked=false
+[Unit]
+Description=Create /run/sinty session registry + /run/sintykey secret scratch dir
+DefaultDependencies=no
+Before=sysinit.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/sintykey mkdirs
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Create /run/sinty session registry + /run/sintykey secret scratch dir
+DefaultDependencies=no
+Before=sysinit.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/sintykey mkdirs
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Create /run/sinty session registry + /run/sintykey secret scratch dir" true list=["Create /run/sinty session registry + /run/sintykey secret scratch dir"] words=["Create" "/run/sinty" "session" "registry" "+" "/run/sintykey" "secret" "scratch" "dir"]
+get Unit.After="" false list=[] words=[]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit sinty-sysctl.service kind=service prefix=sinty-sysctl instance= masked=false
+[Unit]
+Description=Apply kernel parameters from sysctl.d
+DefaultDependencies=no
+Before=sysinit.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/sysctl -q --system
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit sinty-sysctl.service kind=service prefix=sinty-sysctl instance= masked=false
+[Unit]
+Description=Apply kernel parameters from sysctl.d
+DefaultDependencies=no
+Before=sysinit.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/sysctl -q --system
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Apply kernel parameters from sysctl.d
+DefaultDependencies=no
+Before=sysinit.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/sysctl -q --system
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Apply kernel parameters from sysctl.d" true list=["Apply kernel parameters from sysctl.d"] words=["Apply" "kernel" "parameters" "from" "sysctl.d"]
+get Unit.After="" false list=[] words=[]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit sinty-tier.service kind=service prefix=sinty-tier instance= masked=false
+[Unit]
+Description=Publish whether login secrets are a TPM PIN or a passphrase
+DefaultDependencies=no
+After=local-fs.target sinty-rundir.service
+Before=sysinit.target sinty-logind.service
+RequiresMountsFor=/var
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/sintykey tier
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit sinty-tier.service kind=service prefix=sinty-tier instance= masked=false
+[Unit]
+Description=Publish whether login secrets are a TPM PIN or a passphrase
+DefaultDependencies=no
+After=local-fs.target sinty-rundir.service
+Before=sysinit.target sinty-logind.service
+RequiresMountsFor=/var
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/sintykey tier
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Publish whether login secrets are a TPM PIN or a passphrase
+DefaultDependencies=no
+After=local-fs.target sinty-rundir.service
+Before=sysinit.target sinty-logind.service
+RequiresMountsFor=/var
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/sintykey tier
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Publish whether login secrets are a TPM PIN or a passphrase" true list=["Publish whether login secrets are a TPM PIN or a passphrase"] words=["Publish" "whether" "login" "secrets" "are" "a" "TPM" "PIN" "or" "a" "passphrase"]
+get Unit.After="local-fs.target sinty-rundir.service" true list=["local-fs.target sinty-rundir.service"] words=["local-fs.target" "sinty-rundir.service"]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit sinty-var-run.service kind=service prefix=sinty-var-run instance= masked=false
+[Unit]
+Description=Link /var/run to /run
+DefaultDependencies=no
+After=local-fs.target atom-fscrypt-de.service
+Before=sysinit.target dbus.service
+RequiresMountsFor=/var
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/sinty-var-run
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit sinty-var-run.service kind=service prefix=sinty-var-run instance= masked=false
+[Unit]
+Description=Link /var/run to /run
+DefaultDependencies=no
+After=local-fs.target atom-fscrypt-de.service
+Before=sysinit.target dbus.service
+RequiresMountsFor=/var
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/sinty-var-run
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Link /var/run to /run
+DefaultDependencies=no
+After=local-fs.target atom-fscrypt-de.service
+Before=sysinit.target dbus.service
+RequiresMountsFor=/var
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/sinty-var-run
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Link /var/run to /run" true list=["Link /var/run to /run"] words=["Link" "/var/run" "to" "/run"]
+get Unit.After="local-fs.target atom-fscrypt-de.service" true list=["local-fs.target atom-fscrypt-de.service"] words=["local-fs.target" "atom-fscrypt-de.service"]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit sinty-writeback.service kind=service prefix=sinty-writeback instance= masked=false
+[Unit]
+Description=Limit pending disk writes
+DefaultDependencies=no
+Before=sysinit.target
+ConditionPathExists=/proc/sys/vm/dirty_bytes
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo 33554432 > /proc/sys/vm/dirty_background_bytes; echo 134217728 > /proc/sys/vm/dirty_bytes'
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit sinty-writeback.service kind=service prefix=sinty-writeback instance= masked=false
+[Unit]
+Description=Limit pending disk writes
+DefaultDependencies=no
+Before=sysinit.target
+ConditionPathExists=/proc/sys/vm/dirty_bytes
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo 33554432 > /proc/sys/vm/dirty_background_bytes; echo 134217728 > /proc/sys/vm/dirty_bytes'
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Limit pending disk writes
+DefaultDependencies=no
+Before=sysinit.target
+ConditionPathExists=/proc/sys/vm/dirty_bytes
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo 33554432 > /proc/sys/vm/dirty_background_bytes; echo 134217728 > /proc/sys/vm/dirty_bytes'
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Limit pending disk writes" true list=["Limit pending disk writes"] words=["Limit" "pending" "disk" "writes"]
+get Unit.After="" false list=[] words=[]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit sinty-zram-setup.service kind=service prefix=sinty-zram-setup instance= masked=false
+[Unit]
+Description=Compressed swap in RAM
+DefaultDependencies=no
+After=sinty-sysctl.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/sinty-zram-setup
+[Install]
+WantedBy=sysinit.target
+-- own specifiers
+unit sinty-zram-setup.service kind=service prefix=sinty-zram-setup instance= masked=false
+[Unit]
+Description=Compressed swap in RAM
+DefaultDependencies=no
+After=sinty-sysctl.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/sinty-zram-setup
+[Install]
+WantedBy=sysinit.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Compressed swap in RAM
+DefaultDependencies=no
+After=sinty-sysctl.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/sinty-zram-setup
+[Install]
+WantedBy=sysinit.target
+get Unit.Description="Compressed swap in RAM" true list=["Compressed swap in RAM"] words=["Compressed" "swap" "in" "RAM"]
+get Unit.After="sinty-sysctl.service" true list=["sinty-sysctl.service"] words=["sinty-sysctl.service"]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="sysinit.target" true list=["sysinit.target"] words=["sysinit.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=true/true int=7/7 dur=1000000000/9 default=oneshot
+unit six-bridge-cancel.service kind=service prefix=six-bridge-cancel instance= masked=false
+[Unit]
+Description=Cancel a staged SIX kernel trial
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/six-bridge-ota cancel
+-- own specifiers
+unit six-bridge-cancel.service kind=service prefix=six-bridge-cancel instance= masked=false
+[Unit]
+Description=Cancel a staged SIX kernel trial
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/six-bridge-ota cancel
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Cancel a staged SIX kernel trial
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/six-bridge-ota cancel
+get Unit.Description="Cancel a staged SIX kernel trial" true list=["Cancel a staged SIX kernel trial"] words=["Cancel" "a" "staged" "SIX" "kernel" "trial"]
+get Unit.After="" false list=[] words=[]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="oneshot" true list=["oneshot"] words=["oneshot"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="" false list=[] words=[]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=1000000000/9 default=oneshot
+unit six-bridge.service kind=service prefix=six-bridge instance= masked=false
+[Unit]
+Description=Stage the signed SIX kernel trial
+After=atom-boot-success.service
+ConditionPathExists=/var/lib/six-bridge/enabled
+ConditionPathExists=/etc/six-bridge/manifest.url
+[Service]
+Type=simple
+ExecStart=/usr/libexec/six-bridge-ota stage
+[Install]
+WantedBy=graphical.target
+-- own specifiers
+unit six-bridge.service kind=service prefix=six-bridge instance= masked=false
+[Unit]
+Description=Stage the signed SIX kernel trial
+After=atom-boot-success.service
+ConditionPathExists=/var/lib/six-bridge/enabled
+ConditionPathExists=/etc/six-bridge/manifest.url
+[Service]
+Type=simple
+ExecStart=/usr/libexec/six-bridge-ota stage
+[Install]
+WantedBy=graphical.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=Stage the signed SIX kernel trial
+After=atom-boot-success.service
+ConditionPathExists=/var/lib/six-bridge/enabled
+ConditionPathExists=/etc/six-bridge/manifest.url
+[Service]
+Type=simple
+ExecStart=/usr/libexec/six-bridge-ota stage
+[Install]
+WantedBy=graphical.target
+get Unit.Description="Stage the signed SIX kernel trial" true list=["Stage the signed SIX kernel trial"] words=["Stage" "the" "signed" "SIX" "kernel" "trial"]
+get Unit.After="atom-boot-success.service" true list=["atom-boot-success.service"] words=["atom-boot-success.service"]
+get Service.Restart="" false list=[] words=[]
+get Service.Type="simple" true list=["simple"] words=["simple"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="graphical.target" true list=["graphical.target"] words=["graphical.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=1000000000/9 default=simple
+unit wpa_supplicant.service kind=service prefix=wpa_supplicant instance= masked=false
+[Unit]
+Description=WPA supplicant (wifi backend for NetworkManager)
+Before=network.target NetworkManager.service
+Wants=network.target
+After=dbus.service
+[Service]
+Type=simple
+ExecStart=/usr/sbin/wpa_supplicant -u
+Restart=on-failure
+RestartSec=2s
+[Install]
+WantedBy=graphical.target
+-- own specifiers
+unit wpa_supplicant.service kind=service prefix=wpa_supplicant instance= masked=false
+[Unit]
+Description=WPA supplicant (wifi backend for NetworkManager)
+Before=network.target NetworkManager.service
+Wants=network.target
+After=dbus.service
+[Service]
+Type=simple
+ExecStart=/usr/sbin/wpa_supplicant -u
+Restart=on-failure
+RestartSec=2s
+[Install]
+WantedBy=graphical.target
+-- full specifiers
+unit odd@my-inst\x2dx.service kind=service prefix=odd instance=my-inst\x2dx masked=false
+[Unit]
+Description=WPA supplicant (wifi backend for NetworkManager)
+Before=network.target NetworkManager.service
+Wants=network.target
+After=dbus.service
+[Service]
+Type=simple
+ExecStart=/usr/sbin/wpa_supplicant -u
+Restart=on-failure
+RestartSec=2s
+[Install]
+WantedBy=graphical.target
+get Unit.Description="WPA supplicant (wifi backend for NetworkManager)" true list=["WPA supplicant (wifi backend for NetworkManager)"] words=["WPA" "supplicant" "(wifi" "backend" "for" "NetworkManager)"]
+get Unit.After="dbus.service" true list=["dbus.service"] words=["dbus.service"]
+get Service.Restart="on-failure" true list=["on-failure"] words=["on-failure"]
+get Service.Type="simple" true list=["simple"] words=["simple"]
+get Service.Environment="" false list=[] words=[]
+get Install.WantedBy="graphical.target" true list=["graphical.target"] words=["graphical.target"]
+get Nope.Nope="" false list=[] words=[]
+bool=false/true int=7/7 dur=2000000000/9 default=simple

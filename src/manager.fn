@@ -1,0 +1,927 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.format
+import std.text
+
+// One request in progress: the start of a goal with everything it pulls
+// in, or the stop of a list of units one after the other.
+struct transaction {
+    id i64
+    // Tells who asked, to answer them when it is over.
+    tag String
+    goal String
+    // Tells to report a goal that ended up failed as an error.
+    checked bool
+    stopping bool
+    pending bootkit.Names
+    running bootkit.Names
+    done bootkit.Names
+    waits pairs
+    queue bootkit.Names
+}
+
+struct transactionNode {
+    value transaction
+    next Option<own transactionNode>
+}
+
+fn noTransaction() transaction {
+    transaction {
+        id = 0
+        tag = ""
+        goal = ""
+        checked = false
+        stopping = false
+        pending = bootkit.NoNames()
+        running = bootkit.NoNames()
+        done = bootkit.NoNames()
+        waits = noPairs()
+        queue = bootkit.NoNames()
+    }
+}
+
+// Takes a transaction out of a list by its id; `out` is left alone when no
+// transaction has it.
+fn transactionTaken(
+    $node Option<own transactionNode>,
+    id i64,
+    &out transaction
+) Option<own transactionNode> {
+    match node {
+        None: .None
+        Some(held): {
+            const transactionNode { value as kept next } = held
+            if kept.id == id {
+                out = kept
+                return next
+            }
+            .Some(own transactionNode { value = kept next = transactionTaken($next, id, &out) })
+        }
+    }
+}
+
+// Lists the ids of the transactions of a list.
+fn transactionIDs(node Option<own transactionNode>, &out bootkit.Names) void {
+    match node {
+        None: {}
+        Some(held): {
+            out.Append(format.I64(held.value.id))
+            transactionIDs(held.next, &out)
+        }
+    }
+}
+
+// The state of one unit, as a listing shows it.
+struct UnitStatus {
+    Name String
+    Kind String
+    State String
+}
+
+// Knows the units of the system, starts them in the order their
+// dependencies ask for and stops them again.
+//
+// Requests return at once; `Step` moves them on and `NextEvent` tells how
+// they went.
+struct Manager {
+    Engine Engine
+    graph Graph
+    loader Loader
+    kinds table
+    paths table
+    missing bootkit.Names
+    masked bootkit.Names
+    conflicts table
+    critical bootkit.Names
+    timerUnits bootkit.Names
+    serviceSocket table
+    socketNames table
+    socketServices table
+    socketLimits table
+    socketModes table
+    socketAddresses table
+    acceptSockets bootkit.Names
+    listeners table
+    acceptOf table
+    acceptCount table
+    acceptSequence table
+    instances table
+    transactions Option<own transactionNode>
+    nextID i64
+    blockers pairs
+    eventKinds bootkit.Names
+    eventUnits bootkit.Names
+    eventDetails bootkit.Names
+}
+
+// Creates a manager with no units, around an engine.
+fn NewManager($engine Engine, $loader Loader) Manager {
+    Manager {
+        Engine = engine
+        graph = NewGraph()
+        loader = loader
+        kinds = noTable()
+        paths = noTable()
+        missing = bootkit.NoNames()
+        masked = bootkit.NoNames()
+        conflicts = noTable()
+        critical = bootkit.NoNames()
+        timerUnits = bootkit.NoNames()
+        serviceSocket = noTable()
+        socketNames = noTable()
+        socketServices = noTable()
+        socketLimits = noTable()
+        socketModes = noTable()
+        socketAddresses = noTable()
+        acceptSockets = bootkit.NoNames()
+        listeners = noTable()
+        acceptOf = noTable()
+        acceptCount = noTable()
+        acceptSequence = noTable()
+        instances = noTable()
+        transactions = .None
+        nextID = 1
+        blockers = noPairs()
+        eventKinds = bootkit.NoNames()
+        eventUnits = bootkit.NoNames()
+        eventDetails = bootkit.NoNames()
+    }
+}
+
+// Opens a listening socket of one kind at an address.
+fn listenOn(network String, address String) Result<i32, linux.Error> {
+    if network == "unixgram" return linux.BindLocal(address)
+    if network == "tcp" return linux.ListenInternet(address)
+    if network == "udp" return linux.BindInternet(address)
+    linux.ListenLocal(address)
+}
+
+fn appendNeighbours(&queue bootkit.Names, unit GraphUnit) void {
+    appendAll(&queue, unit.After)
+    appendAll(&queue, unit.Before)
+    appendAll(&queue, unit.Requires)
+    appendAll(&queue, unit.Requisite)
+    appendAll(&queue, unit.Wants)
+    appendAll(&queue, unit.BindsTo)
+    appendAll(&queue, unit.PartOf)
+    appendAll(&queue, unit.Conflicts)
+}
+
+methods Manager {
+    fn emit(&self, kind String, unit String, detail String) void {
+        self.eventKinds.Append(text.Copy(kind))
+        self.eventUnits.Append(text.Copy(unit))
+        self.eventDetails.Append(text.Copy(detail))
+    }
+
+    // Takes the oldest event not yet taken. Kinds: `starting`, `active`
+    // and `error` as units are started, `stopped` when one is stopped for
+    // a conflict, `finished` with the tag of a request that is over and
+    // its error as detail, and the `signal`, `ready`, `failed` and
+    // `restarted` events of the engine.
+    fn NextEvent(&self) EngineEvent {
+        if self.eventKinds.Len() == 0 return EngineEvent { Kind = "" Unit = "" Detail = "" }
+        const event = EngineEvent {
+            Kind = self.eventKinds.At(0)
+            Unit = self.eventUnits.At(0)
+            Detail = self.eventDetails.At(0)
+        }
+        self.eventKinds = self.eventKinds.WithoutAt(0)
+        self.eventUnits = self.eventUnits.WithoutAt(0)
+        self.eventDetails = self.eventDetails.WithoutAt(0)
+        event
+    }
+
+    fn markMissing(&self, name String) void {
+        if !self.missing.Contains(name) {
+            self.missing.Append(text.Copy(name))
+        }
+    }
+
+    fn addSocket(&self, name String, file UnitFile) void {
+        const socket = SocketUnitOf(file)
+        self.socketNames.set(name, socket.FDName)
+        self.socketServices.set(name, socket.Service)
+        self.socketLimits.set(name, format.I64(socket.MaxConnections))
+        self.socketModes.set(name, format.U32(socket.Mode))
+        var addresses = ""
+        var index = 0
+        while index < socket.Kinds.Len() {
+            addresses += socket.Networks.At(index) + " " + socket.Addresses.At(index) + "\n"
+            index += 1
+        }
+        self.socketAddresses.set(name, addresses)
+        if socket.Accept {
+            self.acceptSockets.Append(text.Copy(name))
+        } else {
+            self.serviceSocket.set(socket.Service, name)
+        }
+    }
+
+    // Loads one unit and returns the units it names.
+    fn addUnit(&self, name String) bootkit.Names {
+        var neighbours = bootkit.NoNames()
+        const loaded = self.loader.Load(name)
+        const file = match loaded {
+            Err(reason): {
+                self.markMissing(name)
+                return neighbours
+            }
+            Ok(found): found
+        }
+        self.kinds.set(name, file.Kind)
+        self.paths.set(name, file.Path)
+        if file.Masked {
+            self.masked.Append(text.Copy(name))
+            return neighbours
+        }
+        var unit = GraphUnitOf(file)
+        const enabled = self.loader.EnabledDeps(name)
+        appendAll(&unit.Wants, enabled.Wants)
+        appendAll(&unit.Requires, enabled.Requires)
+        appendNeighbours(&neighbours, unit)
+        self.graph.Add(unit)
+        self.conflicts.set(name, joinNames(file.Words("Unit", "Conflicts")))
+        if file.Bool("Unit", "X-Atom-BootCritical", false) {
+            self.critical.Append(text.Copy(name))
+        }
+        if file.Kind == "timer" && file.Path != "" {
+            self.timerUnits.Append(text.Copy(name))
+        }
+        if file.Kind == "socket" && file.Path != "" {
+            self.addSocket(name, file)
+        }
+        if file.Kind != "service" return neighbours
+        if file.Path == "" {
+            self.markMissing(name)
+            return neighbours
+        }
+        const config = ServiceConfigOf(file)
+        match config {
+            Err(reason): self.markMissing(name)
+            Ok(found): self.Engine.Add($found)
+        }
+        neighbours
+    }
+
+    // Loads the named units, separated by spaces, and everything they name
+    // in turn. Units already known are left as they are.
+    fn Build(&self, names String) void {
+        var queue = bootkit.NoNames()
+        appendFields(&queue, names)
+        self.buildAll(queue)
+    }
+
+    // Loads one unit by its exact name, and everything it names in turn.
+    fn BuildUnit(&self, name String) void {
+        var queue = bootkit.NoNames()
+        queue.Append(text.Copy(name))
+        self.buildAll(queue)
+    }
+
+    fn buildAll(&self, names bootkit.Names) void {
+        var queue = bootkit.CopyNames(names)
+        var next = 0
+        while next < queue.Len() {
+            const name = queue.At(next)
+            next += 1
+            if self.kinds.has(name) || self.missing.Contains(name) continue
+            appendAll(&queue, self.addUnit(name))
+        }
+    }
+
+    // Lists the units that were asked for and cannot be run, sorted.
+    fn Missing(self) bootkit.Names {
+        self.missing.Sorted()
+    }
+
+    // Lists the units the boot must not go on without, sorted.
+    fn Critical(self) bootkit.Names {
+        self.critical.Sorted()
+    }
+
+    // Lists the timer units that have a file, sorted.
+    fn TimerUnits(self) bootkit.Names {
+        self.timerUnits.Sorted()
+    }
+
+    // Returns the plan of the start of a goal.
+    fn Plan(self, goal String) Plan {
+        self.graph.PlanStart(goal)
+    }
+
+    // Returns the last lines a unit printed.
+    fn UnitLogs(self, name String) String {
+        self.Engine.Logs.Tail(name)
+    }
+
+    fn knownState(self, name String) String {
+        if self.missing.Contains(name) return "not-found"
+        if self.Engine.Has(name) return self.Engine.State(name)
+        "active"
+    }
+
+    // Returns the state of a unit: `not-found` for one that cannot be run,
+    // the state of its service, `active` for a unit that runs nothing, and
+    // for a unit that was never loaded `inactive` when it has a file and
+    // `unknown` when it has none.
+    fn State(self, name String) String {
+        if self.kinds.has(name) return self.knownState(name)
+        const loaded = self.loader.Load(name) else {
+            return "unknown"
+        }
+        if loaded.Path != "" return "inactive"
+        "unknown"
+    }
+
+    // Reports whether a unit was loaded.
+    fn Knows(self, name String) bool {
+        self.kinds.has(name)
+    }
+
+    // Counts the units the manager knows.
+    fn UnitCount(self) i32 {
+        self.kinds.size()
+    }
+
+    // Returns the unit at a position of the listing, in name order.
+    fn UnitAt(self, index i32) UnitStatus {
+        const name = self.kinds.keys.Sorted().At(index)
+        UnitStatus {
+            Name = text.Copy(name)
+            Kind = self.kinds.get(name)
+            State = self.knownState(name)
+        }
+    }
+
+    // Lists every unit as `name kind state` lines, in name order.
+    fn ListUnits(self) String {
+        const names = self.kinds.keys.Sorted()
+        var out = ""
+        var index = 0
+        while index < names.Len() {
+            const name = names.At(index)
+            out += name + " " + self.kinds.get(name) + " " + self.knownState(name) + "\n"
+            index += 1
+        }
+        out
+    }
+
+    fn openAddress(&self, name String, network String, address String) i32 {
+        const local = network == "unix" || network == "unixgram"
+        if local && !text.StartsWith(address, "@") {
+            const slash = lastIndex(address, 47)
+            if slash > 0 {
+                const at = u64.From(slash) else {
+                    return -1
+                }
+                discard makeDirectories(bootkit.Slice(address, 0, at))
+            }
+        }
+        const opened = listenOn(network, address)
+        const descriptor = match opened {
+            Err(error): {
+                self.emit(
+                    "error",
+                    name,
+                    name + ": listen " + network + " " + address + ": listen " + network + " " +
+                    address + ": bind: " + errnoText(error)
+                )
+                return -1
+            }
+            Ok(found): found
+        }
+        const mode = u32.From(numberOf(self.socketModes.get(name))) else {
+            return descriptor
+        }
+        if mode != 0 && local && !text.StartsWith(address, "@") {
+            discard linux.ChangeMode(address, mode)
+        }
+        descriptor
+    }
+
+    fn closeAll(self, descriptors String) void {
+        var list = bootkit.NoNames()
+        appendFields(&list, descriptors)
+        var index = 0
+        while index < list.Len() {
+            linux.CloseDescriptor(descriptorOf(list.At(index)))
+            index += 1
+        }
+    }
+
+    fn openSocket(&self, name String) void {
+        var lines = bootkit.NoNames()
+        const addresses = self.socketAddresses.get(name)
+        const size = text.ByteLen(addresses)
+        var start u64 = 0
+        var index u64 = 0
+        while index < size {
+            if bootkit.ByteAt(addresses, index) == 10 {
+                lines.Append(bootkit.Slice(addresses, start, index))
+                start = index + 1
+            }
+            index += 1
+        }
+        var descriptors = ""
+        var streams = ""
+        var entry = 0
+        while entry < lines.Len() {
+            const network = firstWord(lines.At(entry))
+            const opened = self.openAddress(name, network, afterFirstWord(lines.At(entry)))
+            entry += 1
+            if opened < 0 {
+                self.closeAll(descriptors)
+                self.listeners.set(name, "")
+                return
+            }
+            descriptors += format.I32(opened) + " "
+            if network == "unix" || network == "tcp" {
+                streams += format.I32(opened) + " "
+            }
+        }
+        self.listeners.set(name, bootkit.Trim(descriptors))
+        if !self.acceptSockets.Contains(name) return
+        var accepting = bootkit.NoNames()
+        appendFields(&accepting, streams)
+        var listener = 0
+        while listener < accepting.Len() {
+            const descriptor = descriptorOf(accepting.At(listener))
+            self.acceptOf.set(accepting.At(listener), name)
+            self.Engine.Watch(descriptor, "accept")
+            listener += 1
+        }
+    }
+
+    // Opens the sockets of every socket unit that was not opened yet.
+    fn openSockets(&self) void {
+        const names = self.socketAddresses.keys.Sorted()
+        var index = 0
+        while index < names.Len() {
+            if !self.listeners.has(names.At(index)) {
+                self.openSocket(names.At(index))
+            }
+            index += 1
+        }
+    }
+
+    fn takeTransaction(&self, id i64, &out transaction) bool {
+        const previous = replace self.transactions with .None
+        self.transactions = transactionTaken($previous, id, &out)
+        out.id == id && id != 0
+    }
+
+    fn putTransaction(&self, $value transaction) void {
+        const previous = replace self.transactions with .None
+        self.transactions = .Some(own transactionNode { value = value next = previous })
+    }
+
+    // Lists the units that conflict with a unit and run a program now.
+    fn conflictTargets(self, name String) bootkit.Names {
+        var out = bootkit.NoNames()
+        appendFields(&out, self.conflicts.get(name))
+        var index = 0
+        while index < self.conflicts.size() {
+            const other = self.conflicts.keys.At(index)
+            var declared = bootkit.NoNames()
+            appendFields(&declared, self.conflicts.values.At(index))
+            index += 1
+            if other != name && declared.Contains(name) && !out.Contains(other) {
+                out.Append($other)
+            }
+        }
+        var active = bootkit.NoNames()
+        const sorted = out.Sorted()
+        index = 0
+        while index < sorted.Len() {
+            const target = sorted.At(index)
+            index += 1
+            if target == name || !self.Engine.Has(target) continue
+            const state = self.Engine.State(target)
+            if state == "active" || state == "activating" {
+                active.Append($target)
+            }
+        }
+        active
+    }
+
+    // Begins to start one unit of a transaction. Returns whether the unit
+    // is done already.
+    fn launch(&self, name String) bool {
+        self.emit("starting", name, "")
+        if !self.kinds.has(name) {
+            self.emit("active", name, "")
+            return true
+        }
+        const targets = self.conflictTargets(name)
+        var index = 0
+        while index < targets.Len() {
+            const target = targets.At(index)
+            self.emit("stopped", target, "conflicts " + name)
+            self.blockers.add(name, target)
+            self.Engine.Stop(target)
+            index += 1
+        }
+        if targets.Len() > 0 return false
+        if !self.startService(name) return false
+        self.emit("active", name, "")
+        true
+    }
+
+    // Begins to start the service of a unit. Returns whether there is
+    // nothing to wait for.
+    fn startService(&self, name String) bool {
+        if !self.Engine.Has(name) || self.missing.Contains(name) return true
+        const socket = self.serviceSocket.get(name)
+        if socket != "" && self.listeners.get(socket) != "" {
+            self.Engine.SetListeners(name, self.listeners.get(socket), self.socketNames.get(socket))
+        }
+        const state = self.Engine.State(name)
+        if state == "active" || state == "activating" return true
+        self.Engine.Start(name)
+        false
+    }
+
+    // Starts every unit of a transaction whose turn has come, and ends the
+    // transaction when nothing is left.
+    fn advance(&self, &current transaction) bool {
+        var moved = true
+        while moved {
+            moved = false
+            var index = 0
+            while index < current.pending.Len() {
+                const name = current.pending.At(index)
+                index += 1
+                if !self.cleared(current, name) continue
+                current.pending = current.pending.Without(name)
+                index = 0
+                moved = true
+                if self.launch(name) {
+                    current.done.Append($name)
+                } else {
+                    current.running.Append($name)
+                }
+            }
+        }
+        current.pending.Len() == 0 && current.running.Len() == 0
+    }
+
+    fn cleared(self, current transaction, name String) bool {
+        const before = current.waits.listed(name)
+        var index = 0
+        while index < before.Len() {
+            const earlier = before.At(index)
+            index += 1
+            const known = current.pending.Contains(earlier) || current.running.Contains(earlier)
+            if known return false
+        }
+        true
+    }
+
+    fn finish(&self, current transaction) void {
+        var problem = ""
+        if current.checked && self.State(current.goal) == "failed" {
+            problem = current.goal + " failed to start"
+        }
+        self.emit("finished", current.tag, problem)
+    }
+
+    fn begin(&self, tag String, goal String, checked bool) void {
+        self.openSockets()
+        const plan = self.graph.PlanStart(goal)
+        var current = noTransaction()
+        current.id = self.nextID
+        self.nextID += 1
+        current.tag = text.Copy(tag)
+        current.goal = text.Copy(goal)
+        current.checked = checked
+        current.pending = bootkit.CopyNames(plan.Units)
+        var index = 0
+        while index < plan.Units.Len() {
+            const name = plan.Units.At(index)
+            const before = plan.WaitsOn(name)
+            var earlier = 0
+            while earlier < before.Len() {
+                current.waits.add(name, before.At(earlier))
+                earlier += 1
+            }
+            index += 1
+        }
+        if self.advance(&current) {
+            self.finish(current)
+            return
+        }
+        self.putTransaction($current)
+    }
+
+    // Begins to start a goal and everything it pulls in. A `finished`
+    // event with the tag tells when every unit has had its turn.
+    fn StartTarget(&self, tag String, goal String) void {
+        self.begin(tag, goal, false)
+    }
+
+    // Begins to start one unit by name, loading it first when it is not
+    // known. The `finished` event carries the reason when the unit cannot
+    // be started or ends up failed.
+    fn StartUnit(&self, tag String, name String) void {
+        if !self.kinds.has(name) && !self.missing.Contains(name) {
+            self.BuildUnit(name)
+        }
+        if self.missing.Contains(name) {
+            self.emit("finished", tag, "unknown unit " + name)
+            return
+        }
+        self.begin(tag, name, true)
+    }
+
+    // Begins to stop one unit by name. A unit the manager does not know is
+    // an error; one that runs nothing is stopped at once.
+    fn StopUnit(&self, tag String, name String) void {
+        if !self.kinds.has(name) {
+            self.emit("finished", tag, "unknown unit " + name)
+            return
+        }
+        var queue = bootkit.NoNames()
+        queue.Append(text.Copy(name))
+        self.stopQueue(tag, name, queue)
+    }
+
+    // Begins to stop everything the start of a goal pulls in, the last
+    // started first, one unit after the other.
+    fn StopTarget(&self, tag String, goal String) void {
+        const plan = self.graph.PlanStop(goal)
+        var queue = bootkit.NoNames()
+        var index = 0
+        while index < plan.Layers.Len() {
+            appendFields(&queue, plan.Layers.At(index))
+            index += 1
+        }
+        self.stopQueue(tag, goal, queue)
+    }
+
+    fn stopQueue(&self, tag String, goal String, queue bootkit.Names) void {
+        var current = noTransaction()
+        current.id = self.nextID
+        self.nextID += 1
+        current.tag = text.Copy(tag)
+        current.goal = text.Copy(goal)
+        current.stopping = true
+        current.queue = bootkit.CopyNames(queue)
+        if self.stopNext(&current) {
+            self.finish(current)
+            return
+        }
+        self.putTransaction($current)
+    }
+
+    // Stops the next unit of a list that runs a program. Returns whether
+    // the list is over.
+    fn stopNext(&self, &current transaction) bool {
+        while current.queue.Len() > 0 {
+            const name = current.queue.At(0)
+            current.queue = current.queue.WithoutAt(0)
+            if !self.Engine.Has(name) || self.missing.Contains(name) continue
+            current.running = bootkit.NoNames()
+            current.running.Append(text.Copy(name))
+            self.Engine.Stop(name)
+            return false
+        }
+        true
+    }
+
+    fn startDone(&self, name String, problem String) void {
+        if self.instances.has(name) {
+            self.instanceStarted(name, problem)
+            return
+        }
+        if problem == "" {
+            self.emit("active", name, "")
+        } else {
+            self.emit("error", name, problem)
+        }
+        var ids = bootkit.NoNames()
+        transactionIDs(self.transactions, &ids)
+        var index = 0
+        while index < ids.Len() {
+            var current = noTransaction()
+            const found = self.takeTransaction(numberOf(ids.At(index)), &current)
+            index += 1
+            if !found continue
+            if current.stopping || !current.running.Contains(name) {
+                self.putTransaction($current)
+                continue
+            }
+            current.running = current.running.Without(name)
+            current.done.Append(text.Copy(name))
+            if self.advance(&current) {
+                self.finish(current)
+            } else {
+                self.putTransaction($current)
+            }
+        }
+    }
+
+    fn stopDone(&self, name String) void {
+        const waiting = bootkit.CopyNames(self.blockers.left)
+        var index = 0
+        while index < waiting.Len() {
+            const blocked = waiting.At(index)
+            index += 1
+            if !self.blockers.has(blocked, name) continue
+            self.blockers.remove(blocked, name)
+            if self.blockers.of(blocked).Len() == 0 && self.startService(blocked) {
+                self.startDone(blocked, "")
+            }
+        }
+        var ids = bootkit.NoNames()
+        transactionIDs(self.transactions, &ids)
+        index = 0
+        while index < ids.Len() {
+            var current = noTransaction()
+            const found = self.takeTransaction(numberOf(ids.At(index)), &current)
+            index += 1
+            if !found continue
+            if !current.stopping || !current.running.Contains(name) {
+                self.putTransaction($current)
+                continue
+            }
+            if self.stopNext(&current) {
+                self.finish(current)
+            } else {
+                self.putTransaction($current)
+            }
+        }
+    }
+
+    fn instanceStarted(&self, name String, problem String) void {
+        if problem != "" {
+            self.emit("error", name, problem)
+            self.instanceOver(name)
+            return
+        }
+        const state = self.Engine.State(name)
+        if state != "active" && state != "activating" && state != "deactivating" {
+            self.instanceOver(name)
+            return
+        }
+        const entry = self.instances.get(name)
+        self.instances.set(name, "started " + afterFirstWord(entry))
+    }
+
+    // Closes the connection of an instance that ended and lets its socket
+    // take another.
+    fn instanceOver(&self, name String) void {
+        const entry = afterFirstWord(self.instances.get(name))
+        const socket = firstWord(entry)
+        linux.CloseDescriptor(descriptorOf(afterFirstWord(entry)))
+        self.instances.forget(name)
+        self.Engine.Remove(name)
+        const limit = numberOf(self.socketLimits.get(socket))
+        const count = numberOf(self.acceptCount.get(socket)) - 1
+        self.acceptCount.set(socket, format.I64(count))
+        if count + 1 < limit return
+        var index = 0
+        while index < self.acceptOf.size() {
+            if self.acceptOf.values.At(index) == socket {
+                self.Engine.Watch(descriptorOf(self.acceptOf.keys.At(index)), "accept")
+            }
+            index += 1
+        }
+    }
+
+    fn instanceState(&self, name String, state String) void {
+        if firstWord(self.instances.get(name)) != "started" return
+        if state == "inactive" || state == "failed" {
+            self.instanceOver(name)
+        }
+    }
+
+    // Starts an instance of the service of a socket for one connection.
+    fn serve(&self, socket String, connection i32) void {
+        const target = self.socketServices.get(socket)
+        var prefix = text.Copy(target)
+        if text.EndsWith(target, ".service") {
+            prefix = bootkit.Slice(target, 0, text.ByteLen(target) - 8)
+        }
+        const sequence = numberOf(self.acceptSequence.get(socket)) + 1
+        self.acceptSequence.set(socket, format.I64(sequence))
+        const name = prefix + "@" + format.I64(sequence) + ".service"
+        const loaded = self.loader.Load(name)
+        const file = match loaded {
+            Err(reason): {
+                self.emit("error", name, reason)
+                linux.CloseDescriptor(connection)
+                return
+            }
+            Ok(found): found
+        }
+        if file.Path == "" {
+            self.emit("error", name, socket + ": no template unit for " + name)
+            linux.CloseDescriptor(connection)
+            return
+        }
+        const configured = ServiceConfigOf(file)
+        const config = match configured {
+            Err(reason): {
+                self.emit("error", name, reason)
+                linux.CloseDescriptor(connection)
+                return
+            }
+            Ok(found): found
+        }
+        var input i32 = -1
+        var output i32 = -1
+        if bootkit.Trim(setValue(file, "Service", "StandardInput")) == "socket" {
+            input = connection
+        }
+        if bootkit.Trim(setValue(file, "Service", "StandardOutput")) == "socket" {
+            output = connection
+        }
+        self.Engine.Add($config)
+        self.Engine.SetStreams(name, input, output, socket)
+        self.instances.set(name, "starting " + socket + " " + format.I32(connection))
+        self.acceptCount.set(socket, format.I64(numberOf(self.acceptCount.get(socket)) + 1))
+        self.Engine.Start(name)
+    }
+
+    fn acceptReady(&self, listener i32) void {
+        const socket = self.acceptOf.get(format.I32(listener))
+        if socket == "" return
+        const limit = numberOf(self.socketLimits.get(socket))
+        var more = true
+        while more {
+            if numberOf(self.acceptCount.get(socket)) >= limit {
+                self.pause(socket)
+                return
+            }
+            const accepted = linux.Accept(listener)
+            match accepted {
+                Err(error): {
+                    more = false
+                }
+                Ok(found): self.serve(socket, found.Descriptor)
+            }
+        }
+    }
+
+    // Stops taking connections for a socket whose instances are all busy.
+    fn pause(&self, socket String) void {
+        var index = 0
+        while index < self.acceptOf.size() {
+            if self.acceptOf.values.At(index) == socket {
+                self.Engine.Forget(descriptorOf(self.acceptOf.keys.At(index)))
+            }
+            index += 1
+        }
+    }
+
+    fn handle(&self, event EngineEvent) void {
+        if event.Kind == "start-done" {
+            self.startDone(event.Unit, event.Detail)
+            return
+        }
+        if event.Kind == "stop-done" {
+            self.stopDone(event.Unit)
+            return
+        }
+        if event.Kind == "state" {
+            self.instanceState(event.Unit, event.Detail)
+            return
+        }
+        if event.Kind == "ready" && event.Unit == "accept" {
+            self.acceptReady(descriptorOf(event.Detail))
+            return
+        }
+        if event.Kind != "note" {
+            self.emit(event.Kind, event.Unit, event.Detail)
+        }
+    }
+
+    // Waits for the next thing to happen, at most the given number of
+    // milliseconds, and moves every request on. An event not taken yet
+    // makes it not wait at all.
+    fn Step(&self, limit i64) void {
+        var wait = limit
+        if self.eventKinds.Len() > 0 {
+            wait = 0
+        }
+        self.Engine.Step(wait)
+        var more = true
+        while more {
+            const event = self.Engine.NextEvent()
+            more = event.Any()
+            if more {
+                self.handle(event)
+            }
+        }
+    }
+
+    // Reports whether any request is still in progress.
+    fn Busy(self) bool {
+        var ids = bootkit.NoNames()
+        transactionIDs(self.transactions, &ids)
+        ids.Len() > 0
+    }
+}

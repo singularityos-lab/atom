@@ -1,0 +1,7 @@
+package sinty.atom
+
+// Returns the version of the init. A release build writes its own number
+// in place of this one.
+fn sinitVersion() String {
+    "dev"
+}

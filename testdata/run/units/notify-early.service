@@ -1,0 +1,4 @@
+[Service]
+Type=notify
+ExecStart=/bin/sh -c 'echo run >> %t/%p.log'
+ExecStartPost=/bin/sh -c 'echo post >> %t/%p.log'

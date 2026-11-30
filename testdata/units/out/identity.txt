@@ -1,0 +1,26 @@
+user "root" uid=0 gid=0 groups=["0"] ok=true
+user "daemon" uid=1 gid=1 groups=["1"] ok=true
+user "alice" uid=1000 gid=1000 groups=["1000" "10" "63" "39" "100" "-4" "10" "88" "91"] ok=true
+user "bob" uid=1001 gid=100 groups=["100" "10" "39" "91" "92"] ok=true
+user "short" missing
+user "+nis" missing
+user "badid" missing
+user "spaced" uid=1002 gid=1002 groups=["1002"] ok=true
+user "nogecos" missing
+user "dup" uid=2000 gid=2000 groups=["2000"] ok=true
+user "six" missing
+user "nobody" missing
+user "" missing
+user "1000" missing
+group "root" gid=0
+group "wheel" gid=10
+group "audio" gid=63
+group "broken" missing
+group "few" missing
+group "neg" gid=-4
+group "padded" gid=88
+group "empty" gid=90
+group "again" gid=10
+group "nogroup" missing
+group "" missing
+group "10" missing

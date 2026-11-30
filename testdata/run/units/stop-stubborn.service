@@ -1,0 +1,4 @@
+[Service]
+ExecStart=/bin/sh -c 'trap "" TERM; echo up >> %t/%p.log; sleep 2; echo late >> %t/%p.log'
+ExecStopPost=/bin/sh -c 'echo stoppost >> %t/%p.log'
+X-Settle=300

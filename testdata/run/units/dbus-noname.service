@@ -1,0 +1,3 @@
+[Service]
+Type=dbus
+ExecStart=/bin/sh -c 'echo run >> %t/%p.log; exec sleep 3'

@@ -1,0 +1,5 @@
+[Service]
+ExecStartPre=/bin/sh -c 'echo pre >> %t/%p.log'
+ExecStartPre=/bin/false
+ExecStart=/bin/sh -c 'echo never >> %t/%p.log'
+ExecStopPost=/bin/sh -c 'echo stoppost >> %t/%p.log'

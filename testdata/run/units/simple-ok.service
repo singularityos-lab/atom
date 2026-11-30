@@ -1,0 +1,6 @@
+[Service]
+ExecStartPre=/bin/sh -c 'echo pre >> %t/%p.log; echo to-stdout; echo to-stderr >&2'
+ExecStart=/bin/sh -c 'echo main >> %t/%p.log; exec sleep 3'
+ExecStartPost=/bin/sh -c 'sleep 0.2; echo post >> %t/%p.log'
+ExecStop=/bin/sh -c 'echo stop >> %t/%p.log'
+ExecStopPost=/bin/sh -c 'echo stoppost >> %t/%p.log'

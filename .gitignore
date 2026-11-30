@@ -1,6 +1,8 @@
 # build artifacts
 /atom
 /atomctl
+/sinit
+/.foundation/
 *.test
 *.out
 

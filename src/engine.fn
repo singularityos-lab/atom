@@ -1,0 +1,1627 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.env
+import std.format
+import std.fs
+import std.io
+import std.parse
+import std.text
+
+// Runs services: starts their programs, watches them, restarts them and
+// stops them. Everything happens in `Step`, one event at a time, so no two
+// things ever change a service at once.
+struct Engine {
+    poller own linux.Poller
+    signals i32
+    runs Option<own runNode>
+    processes table
+    watches table
+    timers table
+    states table
+    restarts table
+    eventKinds bootkit.Names
+    eventUnits bootkit.Names
+    eventDetails bootkit.Names
+    slices bootkit.Names
+    // Keeps what the services print, when `LogsOn` is set.
+    Logs LogBook
+    LogsOn bool
+    // Places the services in control groups, when `CgroupsOn` is set.
+    Cgroups Cgroups
+    CgroupsOn bool
+    // Finds the unit of a slice, to read its limits, when `HasUnits` is set.
+    Units Loader
+    HasUnits bool
+    Accounts Accounts
+    // Hold, in nanoseconds, how long a start may take when the unit does
+    // not say, how long a program gets to end after it was asked to, and
+    // how long a hung program gets after the abort signal.
+    DefaultStartTimeout i64
+    StopTimeout i64
+    WatchdogGrace i64
+    // Name the directories `RuntimeDirectory=` and `StateDirectory=` are
+    // created in.
+    RunRoot String
+    StateRoot String
+    // Lists the directories a program given by its bare name is looked for
+    // in, separated by colons.
+    SearchPath String
+    // Names the socket of the bus a `Type=dbus` service is awaited on.
+    BusSocket String
+}
+
+fn watchToken(descriptor i32) u64 {
+    const number = u64.From(descriptor) else {
+        return 0
+    }
+    number + 8589934592
+}
+
+fn firstWord(entry String) String {
+    const space = firstIndex(entry, 32)
+    if space < 0 return text.Copy(entry)
+    const at = u64.From(space) else {
+        return text.Copy(entry)
+    }
+    bootkit.Slice(entry, 0, at)
+}
+
+fn afterFirstWord(entry String) String {
+    const space = firstIndex(entry, 32)
+    if space < 0 return ""
+    const at = u64.From(space) else {
+        return ""
+    }
+    bootkit.Slice(entry, at + 1, text.ByteLen(entry))
+}
+
+fn numberOf(value String) i64 {
+    const number = parse.I64(value) else {
+        return 0
+    }
+    number
+}
+
+fn descriptorOf(value String) i32 {
+    const number = parse.I32(value) else {
+        return -1
+    }
+    number
+}
+
+// Creates an engine that also holds back the listed signals, numbers
+// between spaces, and reports them as events. The signal of an ended child
+// is always held back.
+//
+// Call it at the start of `main`, before the first `spawn`.
+fn NewEngine(signals String) Result<Engine, String> {
+    const opened = linux.NewPoller() else error {
+        return .Err("poller: " + linux.Describe(error))
+    }
+    const watched = linux.WatchSignals(bootkit.Trim("17 " + signals)) else error {
+        return .Err("signals: " + linux.Describe(error))
+    }
+    opened.Watch(watched, 4294967296) else error {
+        return .Err("signals: " + linux.Describe(error))
+    }
+    var search = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    const configured = env.Get("PATH")
+    match configured {
+        Ok(found): match found {
+            Some(value): {
+                search = value
+            }
+            None: {}
+        }
+        Err(error): {}
+    }
+    .Ok(Engine {
+        poller = opened
+        signals = watched
+        runs = .None
+        processes = noTable()
+        watches = noTable()
+        timers = noTable()
+        states = noTable()
+        restarts = noTable()
+        eventKinds = bootkit.NoNames()
+        eventUnits = bootkit.NoNames()
+        eventDetails = bootkit.NoNames()
+        slices = bootkit.NoNames()
+        Logs = NewLogBook(1000)
+        LogsOn = false
+        Cgroups = NewCgroups()
+        CgroupsOn = false
+        Units = NewLoader()
+        HasUnits = false
+        Accounts = SystemAccounts()
+        DefaultStartTimeout = 90000000000
+        StopTimeout = 5000000000
+        WatchdogGrace = 5000000000
+        RunRoot = "/run"
+        StateRoot = "/var/lib"
+        SearchPath = search
+        BusSocket = "/run/dbus/system_bus_socket"
+    })
+}
+
+// What happened to a unit, for whoever drives the engine.
+struct EngineEvent {
+    // Names the kind: `start-done` and `stop-done` when a request is over,
+    // `state` on every change, `failed`, `restarted`, `note` for a line
+    // meant for the console, `signal` and `ready` for what the caller asked
+    // to be told about.
+    Kind String
+    Unit String
+    Detail String
+
+    // Reports whether there was an event at all.
+    fn Any(self) bool {
+        self.Kind != ""
+    }
+}
+
+methods Engine {
+    fn emit(&self, kind String, unit String, detail String) void {
+        self.eventKinds.Append(text.Copy(kind))
+        self.eventUnits.Append(text.Copy(unit))
+        self.eventDetails.Append(text.Copy(detail))
+    }
+
+    fn note(&self, unit String, line String) void {
+        discard io.WriteStderrText(line + "\n")
+        self.emit("note", unit, line)
+    }
+
+    // Takes the oldest event not yet taken; the result has no kind when
+    // there is none.
+    fn NextEvent(&self) EngineEvent {
+        if self.eventKinds.Len() == 0 return EngineEvent { Kind = "" Unit = "" Detail = "" }
+        const event = EngineEvent {
+            Kind = self.eventKinds.At(0)
+            Unit = self.eventUnits.At(0)
+            Detail = self.eventDetails.At(0)
+        }
+        self.eventKinds = self.eventKinds.WithoutAt(0)
+        self.eventUnits = self.eventUnits.WithoutAt(0)
+        self.eventDetails = self.eventDetails.WithoutAt(0)
+        event
+    }
+
+    fn take(&self, name String, &out run) bool {
+        const previous = replace self.runs with .None
+        self.runs = runTaken($previous, name, &out)
+        out.name == name && name != ""
+    }
+
+    fn put(&self, $unit run) void {
+        const previous = replace self.runs with .None
+        self.runs = .Some(own runNode { value = unit next = previous })
+    }
+
+    // Adds a service, in place of one of the same name that is not running.
+    fn Add(&self, $config ServiceConfig) void {
+        const name = text.Copy(config.Name)
+        var old = newRun(emptyConfig())
+        discard self.take(name, &old)
+        self.states.set(name, "inactive")
+        self.restarts.set(name, "0")
+        self.put(newRun($config))
+    }
+
+    // Forgets a service that is not running.
+    fn Remove(&self, name String) void {
+        var old = newRun(emptyConfig())
+        discard self.take(name, &old)
+        self.states.forget(name)
+        self.restarts.forget(name)
+    }
+
+    // Reports whether a service of that name was added.
+    fn Has(self, name String) bool {
+        self.states.has(name)
+    }
+
+    // Returns the state of a service: `inactive`, `activating`, `active`,
+    // `deactivating` or `failed`. An unknown one is `inactive`.
+    fn State(self, name String) String {
+        const state = self.states.get(name)
+        if state == "" return "inactive"
+        state
+    }
+
+    // Counts how many times a service was started again by itself.
+    fn RestartCount(self, name String) i64 {
+        numberOf(self.restarts.get(name))
+    }
+
+    // Hands a service the listening descriptors of its socket unit:
+    // numbers between spaces, and the name they are announced under.
+    fn SetListeners(&self, name String, descriptors String, fdName String) void {
+        var unit = newRun(emptyConfig())
+        if !self.take(name, &unit) return
+        unit.passed = text.Copy(descriptors)
+        unit.fdName = text.Copy(fdName)
+        self.put($unit)
+    }
+
+    // Gives a service a connection as its standard input, its standard
+    // output or both, and the unit its other output is logged under. A
+    // negative descriptor leaves that stream alone.
+    fn SetStreams(&self, name String, input i32, output i32, logName String) void {
+        var unit = newRun(emptyConfig())
+        if !self.take(name, &unit) return
+        unit.input = input
+        unit.output = output
+        unit.logName = text.Copy(logName)
+        self.put($unit)
+    }
+
+    // Makes a service only pretend to start, for a rehearsal.
+    fn SetDryRun(&self, name String, dry bool) void {
+        var unit = newRun(emptyConfig())
+        if !self.take(name, &unit) return
+        unit.dryRun = dry
+        self.put($unit)
+    }
+
+    // Asks to be told, with a `ready` event carrying the tag, when a
+    // descriptor has something to read.
+    fn Watch(&self, descriptor i32, tag String) void {
+        self.watch(descriptor, "ext", tag)
+    }
+
+    // Stops watching a descriptor given to `Watch`.
+    fn Forget(&self, descriptor i32) void {
+        self.unwatch(descriptor)
+    }
+
+    // Asks to be told, with a `ready` event carrying the tag, when a
+    // descriptor raises an exceptional condition, as a memory pressure
+    // trigger does.
+    fn WatchUrgent(&self, descriptor i32, tag String) void {
+        const watched = self.poller.WatchUrgent(descriptor, watchToken(descriptor))
+        match watched {
+            Ok: self.watches.set(format.I32(descriptor), "ext " + tag)
+            Err(error): {}
+        }
+    }
+
+    // Asks for an `alarm` event carrying the tag once the clock reaches
+    // the given time. Setting a tag again moves its alarm.
+    fn SetAlarm(&self, tag String, at i64) void {
+        self.setTimer("alarm", tag, at)
+    }
+
+    // Drops an alarm that has not rung yet.
+    fn CancelAlarm(&self, tag String) void {
+        self.cancelTimer("alarm", tag)
+    }
+
+    fn watch(&self, descriptor i32, kind String, unit String) void {
+        const watched = self.poller.Watch(descriptor, watchToken(descriptor))
+        match watched {
+            Ok: self.watches.set(format.I32(descriptor), kind + " " + unit)
+            Err(error): {}
+        }
+    }
+
+    fn unwatch(&self, descriptor i32) void {
+        discard self.poller.Forget(descriptor)
+        self.watches.forget(format.I32(descriptor))
+    }
+
+    fn setTimer(&self, kind String, unit String, at i64) void {
+        self.timers.set(kind + " " + unit, format.I64(at))
+    }
+
+    fn cancelTimer(&self, kind String, unit String) void {
+        self.timers.forget(kind + " " + unit)
+    }
+
+    fn setState(&self, &unit run, state String) void {
+        if unit.state == state return
+        unit.state = text.Copy(state)
+        self.states.set(unit.name, state)
+        self.emit("state", unit.name, state)
+        if state == "failed" {
+            self.emit("failed", unit.name, exitText(unit.lastExit))
+        }
+    }
+
+    fn finishStart(&self, &unit run, problem String) void {
+        if !unit.starting return
+        unit.starting = false
+        self.cancelTimer("deadline", unit.name)
+        self.emit("start-done", unit.name, problem)
+    }
+
+    fn startTimeout(self, unit run) i64 {
+        if unit.config.TimeoutStartSec > 0 return unit.config.TimeoutStartSec
+        self.DefaultStartTimeout
+    }
+
+    fn groupOf(self, unit run) String {
+        if !self.CgroupsOn || unit.name == "" return ""
+        var slice = text.Copy(unit.config.Slice)
+        if slice == "" {
+            slice = DefaultSlice()
+        }
+        slice + "/" + unit.name
+    }
+
+    fn ensureSlice(&self, slice String) bool {
+        if self.slices.Contains(slice) return true
+        if !self.Cgroups.Create(slice) {
+            self.note(slice, "sinit: " + slice + ": cannot create its control group")
+            return false
+        }
+        discard self.Cgroups.EnableControllers(slice, "cpu")
+        discard self.Cgroups.EnableControllers(slice, "io")
+        discard self.Cgroups.EnableControllers(slice, "memory")
+        discard self.Cgroups.EnableControllers(slice, "pids")
+        if self.HasUnits {
+            self.limitSlice(slice)
+        }
+        self.slices.Append(text.Copy(slice))
+        true
+    }
+
+    fn limitSlice(&self, slice String) void {
+        const loaded = self.Units.Load(slice) else {
+            return
+        }
+        const limits = ParseLimits(loaded, "Slice")
+        match limits {
+            Err(reason): self.note(slice, "sinit: " + slice + ": " + reason)
+            Ok(found): {
+                if !self.Cgroups.Apply(slice, found) {
+                    self.note(slice, "sinit: " + slice + ": cannot apply its limits")
+                }
+            }
+        }
+    }
+
+    // Creates the control groups of the listed slices, names between
+    // spaces, with their limits.
+    fn PrepareSlices(&self, names String) void {
+        if !self.CgroupsOn return
+        var slices = bootkit.NoNames()
+        appendFields(&slices, names)
+        var index = 0
+        while index < slices.Len() {
+            discard self.ensureSlice(slices.At(index))
+            index += 1
+        }
+    }
+
+    // Prepares the control group of a unit and returns a descriptor of it
+    // to start a program in, or a negative number to start it elsewhere.
+    fn enterCgroup(&self, unit run) i32 {
+        const group = self.groupOf(unit)
+        if group == "" return -1
+        const name = text.Copy(unit.name)
+        if !self.ensureSlice(unit.config.Slice) return -1
+        if !self.Cgroups.Create(group) {
+            self.note(name, "sinit: " + name + ": cannot create its control group")
+            return -1
+        }
+        if !self.Cgroups.Apply(group, unit.config.Limits) {
+            self.note(name, "sinit: " + name + ": cannot apply its limits")
+        }
+        const path = self.Cgroups.Abs(group)
+        if !bootkit.PathExists(path + "/cgroup.procs") {
+            self.note(name, "sinit: " + path + " is not a cgroup, cgroups are off from now on")
+            self.CgroupsOn = false
+            return -1
+        }
+        const opened = linux.OpenDirectory(path)
+        match opened {
+            Ok(descriptor): descriptor
+            Err(error): {
+                self.note(name, "sinit: " + name + ": " + errnoText(error))
+                - 1
+            }
+        }
+    }
+
+    fn removeCgroup(&self, unit run) void {
+        const group = self.groupOf(unit)
+        if group != "" {
+            discard self.Cgroups.Remove(group)
+        }
+    }
+
+    // Starts one command line of a unit and returns its process id.
+    fn launch(
+        &self,
+        &unit run,
+        line String,
+        extra bootkit.Names,
+        deadline i64,
+        role String
+    ) Result<i32, String> {
+        if deadline > 0 && clock() >= deadline return .Err("context deadline exceeded")
+        const command = ParseExecCommand(line) else reason {
+            return .Err(reason)
+        }
+        var path = command.Path()
+        if path != "" && firstIndex(path, 47) < 0 {
+            const found = lookPath(path, self.SearchPath)
+            if found == "" {
+                return .Err("exec: " + quote(path) + ": executable file not found in $PATH")
+            }
+            path = found
+        }
+        var settings = bootkit.NoNames()
+        settings.Append("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+        appendAll(&settings, unit.config.Environment)
+        appendAll(&settings, unit.fileEnv)
+        appendAll(&settings, extra)
+        var program = linux.NewProgram(path, argumentBlock(command.Argv))
+        program.Environment = environmentBlock(settings)
+        program.Directory = text.Copy(unit.config.WorkingDir)
+        program.NewSession = true
+        if unit.hasIdentity {
+            program.HasIdentity = true
+            program.User = unsigned32(unit.user)
+            program.Group = unsigned32(unit.group)
+            program.Groups = text.Copy(unit.groups)
+        }
+        const sched = unit.config.Sched
+        program.HasNice = sched.HasNice
+        program.Nice = narrow32(sched.Nice, 0)
+        program.Policy = narrow32(sched.Policy, -1)
+        program.Priority = narrow32(sched.Priority, 0)
+        if sched.IOClass >= 0 {
+            program.IOPriority = narrow32(sched.IOClass * 8192 + sched.IOPriority, -1)
+        }
+        if role == "main" && unit.passed != "" {
+            program.Passed = text.Copy(unit.passed)
+            program.PassedNames = passedNames(unit.passed, unit.fdName)
+        }
+        program.Input = unit.input
+        program.Output = unit.output
+        var reader i32 = -1
+        var writer i32 = -1
+        if self.LogsOn {
+            const ends = linux.Pipe()
+            match ends {
+                Ok(pipe): {
+                    reader = pipe.Reader
+                    writer = pipe.Writer
+                }
+                Err(error): {}
+            }
+        }
+        if writer >= 0 {
+            discard linux.DoNotWait(reader)
+            program.Error = writer
+            if unit.output < 0 {
+                program.Output = writer
+            }
+        }
+        const group = self.enterCgroup(unit)
+        program.Cgroup = group
+        const started = linux.Start(program)
+        linux.CloseDescriptor(writer)
+        linux.CloseDescriptor(group)
+        match started {
+            Err(error): {
+                linux.CloseDescriptor(reader)
+                const reason = errnoText(error)
+                if group >= 0 {
+                    self.note(
+                        unit.name,
+                        "sinit: starting into a cgroup failed (" + reason +
+                        "), cgroups are off from now on"
+                    )
+                    self.CgroupsOn = false
+                }
+                .Err("fork/exec " + path + ": " + reason)
+            }
+            Ok(process): {
+                if reader >= 0 {
+                    self.watch(reader, "log", unit.logName)
+                }
+                self.processes.set(format.I32(process), role + " " + unit.name)
+                .Ok(process)
+            }
+        }
+    }
+
+    // Starts the next command of the list of the current phase that can be
+    // started. Returns 0 when one is running, 1 when the list is over and 2
+    // when a command that must not fail could not start; the reason is left
+    // in the unit.
+    fn nextHelper(&self, &unit run) i32 {
+        const lines = phaseCommands(unit)
+        const tolerant = unit.phase != "pre" && unit.phase != "oneshot"
+        var deadline = unit.startDeadline
+        if unit.phase == "stopcmd" {
+            deadline = 0
+        }
+        if unit.phase == "stoppost" {
+            deadline = unit.budget
+        }
+        while unit.step < lines.Len() {
+            const line = lines.At(unit.step)
+            var ignore = tolerant
+            var path = ""
+            const command = ParseExecCommand(line)
+            match command {
+                Ok(found): {
+                    ignore = tolerant || found.IgnoreFailure
+                    path = found.Path()
+                }
+                Err(reason): {}
+            }
+            const started = self.launch(&unit, line, bootkit.NoNames(), deadline, "helper")
+            match started {
+                Ok(process): {
+                    unit.helper = process
+                    unit.helperIgnore = ignore
+                    unit.helperPath = path
+                    return 0
+                }
+                Err(reason): {
+                    if !ignore {
+                        unit.problem = reason
+                        return 2
+                    }
+                    unit.step += 1
+                }
+            }
+        }
+        1
+    }
+
+    fn failStart(&self, &unit run, problem String) void {
+        self.setState(&unit, "failed")
+        unit.phase = ""
+        self.finishStart(&unit, problem)
+    }
+
+    fn proceedPre(&self, &unit run) void {
+        const name = text.Copy(unit.name)
+        const outcome = self.nextHelper(&unit)
+        if outcome == 0 return
+        if outcome == 2 {
+            const problem = name + ": ExecStartPre: " + unit.problem
+            self.failStart(&unit, problem)
+            return
+        }
+        self.beginKind(&unit)
+    }
+
+    fn proceedOneshot(&self, &unit run) void {
+        const name = text.Copy(unit.name)
+        const outcome = self.nextHelper(&unit)
+        if outcome == 0 return
+        if outcome == 2 {
+            const problem = name + ": ExecStart (oneshot): " + unit.problem
+            unit.problem = problem
+            self.stopPost(&unit, "oneshot-failed")
+            return
+        }
+        if unit.config.RemainAfterExit {
+            self.setState(&unit, "active")
+        } else {
+            self.setState(&unit, "inactive")
+        }
+        unit.phase = "post"
+        unit.step = 0
+        self.proceed(&unit)
+    }
+
+    // Moves a unit on when the command list of its phase has nothing
+    // running.
+    fn proceed(&self, &unit run) void {
+        const phase = text.Copy(unit.phase)
+        if phase == "pre" {
+            self.proceedPre(&unit)
+            return
+        }
+        if phase == "oneshot" {
+            self.proceedOneshot(&unit)
+            return
+        }
+        if phase != "post" && phase != "stopcmd" && phase != "stoppost" return
+        if self.nextHelper(&unit) == 0 return
+        if phase == "post" {
+            self.started(&unit)
+            return
+        }
+        if phase == "stopcmd" {
+            self.stopMain(&unit)
+            return
+        }
+        self.cancelTimer("wake", unit.name)
+        const followUp = text.Copy(unit.followUp)
+        self.resume(&unit, followUp, true)
+    }
+
+    fn beginKind(&self, &unit run) void {
+        const kind = text.Copy(unit.config.Kind)
+        if kind == "oneshot" {
+            unit.phase = "oneshot"
+            unit.step = 0
+            self.proceed(&unit)
+            return
+        }
+        if kind == "notify" {
+            self.beginNotify(&unit)
+            return
+        }
+        const name = text.Copy(unit.name)
+        const spawned = self.spawnMain(&unit)
+        match spawned {
+            Err(reason): {
+                self.failStart(&unit, name + ": " + reason)
+                return
+            }
+            Ok: {}
+        }
+        if kind == "forking" {
+            unit.phase = "fork"
+            return
+        }
+        if kind == "dbus" && unit.config.BusName != "" {
+            unit.phase = "bus"
+            self.setTimer("wake", name, clock() + 100000000)
+            return
+        }
+        self.activate(&unit)
+    }
+
+    fn notifyPath(self, unit run) String {
+        unit.config.RuntimeDir + "/notify/" + unit.name + ".sock"
+    }
+
+    fn spawnMain(&self, &unit run) Result<void, String> {
+        var extra = bootkit.NoNames()
+        if unit.config.Kind == "notify" {
+            extra.Append("NOTIFY_SOCKET=" + self.notifyPath(unit))
+            if unit.config.WatchdogSec > 0 {
+                extra.Append("WATCHDOG_USEC=" + format.I64(unit.config.WatchdogSec / 1000))
+            }
+        }
+        const line = unit.config.ExecStart.At(0)
+        const process = self.launch(&unit, line, extra, 0, "main") else reason {
+            return .Err(reason)
+        }
+        unit.mainProcess = process
+        unit.mainExited = false
+        unit.lastPing = clock()
+        .Ok
+    }
+
+    fn beginNotify(&self, &unit run) void {
+        const name = text.Copy(unit.name)
+        const path = self.notifyPath(unit)
+        const directory = unit.config.RuntimeDir + "/notify"
+        if !makeDirectories(directory) {
+            self.failStart(&unit, "mkdir " + directory + ": cannot create the directory")
+            return
+        }
+        discard fs.RemoveFile(path)
+        const bound = linux.BindLocal(path)
+        const descriptor = match bound {
+            Ok(found): found
+            Err(error): {
+                self.failStart(&unit, "listen unixgram " + path + ": bind: " + errnoText(error))
+                return
+            }
+        }
+        discard linux.ChangeMode(path, 438)
+        discard linux.WantSenders(descriptor)
+        unit.notify = descriptor
+        unit.readySeen = false
+        self.watch(descriptor, "notify", name)
+        const spawned = self.spawnMain(&unit)
+        match spawned {
+            Err(reason): {
+                self.closeNotify(&unit)
+                self.failStart(&unit, name + ": " + reason)
+            }
+            Ok: {
+                unit.phase = "ready"
+            }
+        }
+    }
+
+    fn closeNotify(&self, &unit run) void {
+        if unit.notify < 0 return
+        self.unwatch(unit.notify)
+        linux.CloseDescriptor(unit.notify)
+        unit.notify = -1
+    }
+
+    // Marks a unit active and runs what follows its start.
+    fn activate(&self, &unit run) void {
+        self.cancelTimer("wake", unit.name)
+        self.setState(&unit, "active")
+        unit.phase = "post"
+        unit.step = 0
+        self.proceed(&unit)
+    }
+
+    // Ends a start that went well, and begins to watch a program that is
+    // meant to stay.
+    fn started(&self, &unit run) void {
+        const kind = text.Copy(unit.config.Kind)
+        if kind == "oneshot" || kind == "forking" {
+            unit.phase = ""
+            self.finishStart(&unit, "")
+            return
+        }
+        unit.phase = "running"
+        self.finishStart(&unit, "")
+        if kind == "notify" && unit.config.WatchdogSec > 0 {
+            self.setTimer("watchdog", unit.name, clock() + unit.config.WatchdogSec / 2)
+        }
+        if unit.mainExited {
+            self.supervise(&unit)
+        }
+    }
+
+    fn allowRestart(self, &unit run) bool {
+        const now = clock()
+        const cutoff = now - unit.config.StartLimitInterval
+        var kept = bootkit.NoNames()
+        var index = 0
+        while index < unit.restartTimes.Len() {
+            const at = unit.restartTimes.At(index)
+            if numberOf(at) > cutoff {
+                kept.Append($at)
+            }
+            index += 1
+        }
+        const burst = unit.config.StartLimitBurst
+        const full = burst > 0 && i64.From(kept.Len()) >= burst
+        if !full {
+            kept.Append(format.I64(now))
+        }
+        unit.restartTimes = kept
+        !full
+    }
+
+    // Decides what follows the end of a watched main program.
+    fn supervise(&self, &unit run) void {
+        if unit.stopping return
+        const info = unit.lastExit
+        if !ShouldRestart(unit.config.Restart, info) {
+            unit.cleanEnd = info.Clean()
+            self.stopPost(&unit, "supervise-end")
+            return
+        }
+        if !self.allowRestart(&unit) {
+            self.setState(&unit, "failed")
+            unit.phase = ""
+            return
+        }
+        if !info.Clean() {
+            self.emit("failed", unit.name, exitText(info))
+        }
+        self.setState(&unit, "activating")
+        unit.phase = "backoff"
+        self.setTimer("wake", unit.name, clock() + unit.config.RestartSec)
+    }
+
+    fn failBeforeReady(&self, &unit run, problem String) void {
+        self.setState(&unit, "failed")
+        const again = !unit.stopping && ShouldRestart(unit.config.Restart, unit.lastExit)
+        self.finishStart(&unit, problem)
+        if !again {
+            unit.phase = ""
+            return
+        }
+        if unit.config.Kind == "notify" && unit.config.WatchdogSec > 0 && !unit.readySeen {
+            unit.watchdogOnReady = true
+        }
+        unit.phase = "running"
+        self.supervise(&unit)
+    }
+
+    // Runs the commands that follow the end of a unit, within their own
+    // time limit, and then resumes with the follow-up.
+    fn stopPost(&self, &unit run, followUp String) void {
+        unit.followUp = text.Copy(followUp)
+        if unit.config.ExecStopPost.Len() == 0 {
+            self.resume(&unit, followUp, true)
+            return
+        }
+        unit.phase = "stoppost"
+        unit.step = 0
+        unit.budget = clock() + self.StopTimeout
+        self.setTimer("wake", unit.name, unit.budget)
+        self.proceed(&unit)
+    }
+
+    // Ends every process left in the control group of a unit, and resumes
+    // with the follow-up once the group is empty or the wait is over.
+    fn killCgroup(&self, &unit run, followUp String) void {
+        const group = self.groupOf(unit)
+        if group == "" {
+            self.resume(&unit, followUp, false)
+            return
+        }
+        const populated = self.Cgroups.Populated(group)
+        const busy = match populated {
+            None: {
+                self.resume(&unit, followUp, false)
+                return
+            }
+            Some(found): found
+        }
+        if !busy {
+            self.resume(&unit, followUp, true)
+            return
+        }
+        if !self.Cgroups.Kill(group) {
+            self.resume(&unit, followUp, false)
+            return
+        }
+        unit.followUp = text.Copy(followUp)
+        unit.phase = "cgkill"
+        unit.budget = clock() + self.StopTimeout
+        self.setTimer("wake", unit.name, clock() + 20000000)
+    }
+
+    fn resume(&self, &unit run, followUp String, emptied bool) void {
+        const name = text.Copy(unit.name)
+        if followUp == "oneshot-failed" {
+            const problem = text.Copy(unit.problem)
+            self.failStart(&unit, problem)
+            return
+        }
+        if followUp == "supervise-end" {
+            self.removeCgroup(unit)
+            unit.phase = ""
+            if unit.cleanEnd {
+                self.setState(&unit, "inactive")
+            } else {
+                self.setState(&unit, "failed")
+            }
+            return
+        }
+        if followUp == "respawn" {
+            self.respawn(&unit)
+            return
+        }
+        if followUp == "stop-cgroup-done" {
+            self.closeNotify(&unit)
+            self.stopPost(&unit, "stop-end")
+            return
+        }
+        if followUp == "stop-end" {
+            self.removeCgroup(unit)
+            self.cancelTimer("watchdog", name)
+            unit.phase = ""
+            unit.stopRunning = false
+            self.setState(&unit, "inactive")
+            self.emit("stop-done", name, "")
+            return
+        }
+        if followUp == "hung" && !emptied {
+            discard linux.Signal(unit.hungTarget, 9)
+        }
+    }
+
+    fn respawn(&self, &unit run) void {
+        if unit.stopping return
+        const spawned = self.spawnMain(&unit)
+        match spawned {
+            Err(reason): {
+                self.setState(&unit, "failed")
+                unit.phase = ""
+            }
+            Ok: {
+                unit.restartCount += 1
+                self.restarts.set(unit.name, format.I64(unit.restartCount))
+                unit.phase = "running"
+                self.setState(&unit, "active")
+                self.emit("restarted", unit.name, format.I64(unit.restartCount))
+            }
+        }
+    }
+
+    fn mainEnded(&self, &unit run, exit ExitInfo) void {
+        var info = exit
+        if unit.watchdogPending {
+            info.Watchdog = true
+            unit.watchdogPending = false
+        }
+        unit.lastExit = info
+        unit.mainExited = true
+        unit.mainProcess = 0
+        const phase = text.Copy(unit.phase)
+        const name = text.Copy(unit.name)
+        if phase == "fork" {
+            if !info.Clean() {
+                self.failStart(&unit, name + ": forking launcher failed")
+                return
+            }
+            unit.phase = "pidfile"
+            unit.tries = 0
+            self.pidFile(&unit)
+            return
+        }
+        if phase == "ready" {
+            self.failBeforeReady(&unit, name + ": exited before READY=1")
+            return
+        }
+        if phase == "bus" {
+            self.cancelTimer("wake", name)
+            const bus = text.Copy(unit.config.BusName)
+            self.failBeforeReady(&unit, name + ": exited before acquiring bus name " + bus)
+            return
+        }
+        if phase == "running" {
+            self.supervise(&unit)
+            return
+        }
+        if phase == "term" || phase == "kill" {
+            self.cancelTimer("wake", name)
+            self.killCgroup(&unit, "stop-cgroup-done")
+        }
+    }
+
+    fn helperEnded(&self, &unit run, exit ExitInfo) void {
+        unit.helper = 0
+        const phase = text.Copy(unit.phase)
+        const name = text.Copy(unit.name)
+        const listed = phase == "pre" || phase == "oneshot" || phase == "post" ||
+            phase == "stopcmd" || phase == "stoppost"
+        if !listed return
+        const failed = !exit.Clean() && !unit.helperIgnore
+        const problem = unit.helperPath + ": exit code " + format.I32(exit.Code) + " (signaled=" +
+            format.Bool(exit.Signaled) + ")"
+        if failed && phase == "pre" {
+            self.failStart(&unit, name + ": ExecStartPre: " + problem)
+            return
+        }
+        if failed && phase == "oneshot" {
+            unit.problem = name + ": ExecStart (oneshot): " + problem
+            self.stopPost(&unit, "oneshot-failed")
+            return
+        }
+        unit.step += 1
+        self.proceed(&unit)
+    }
+
+    // Looks for the process a forking service left behind, a few times.
+    fn pidFile(&self, &unit run) void {
+        const path = text.Copy(unit.config.PIDFile)
+        if path == "" {
+            self.activate(&unit)
+            return
+        }
+        const content = fs.ReadTextSync(path, 64)
+        match content {
+            Ok(found): {
+                const process = numberOr(wholeNumber(bootkit.Trim(found)), 0)
+                if process > 0 {
+                    unit.forked = narrow32(process, 0)
+                    self.activate(&unit)
+                    return
+                }
+            }
+            Err(error): {}
+        }
+        unit.tries += 1
+        if unit.tries >= 20 || clock() >= unit.startDeadline {
+            self.activate(&unit)
+            return
+        }
+        self.setTimer("wake", unit.name, clock() + 50000000)
+    }
+
+    fn killMain(self, unit run) void {
+        if unit.forked > 0 {
+            discard linux.Signal(unit.forked, 9)
+            return
+        }
+        if unit.mainProcess > 0 {
+            discard linux.Signal(unit.mainProcess, 9)
+        }
+    }
+
+    // Asks the main program of a unit to end, and follows it until it has.
+    fn stopMain(&self, &unit run) void {
+        const name = text.Copy(unit.name)
+        if unit.forked > 0 {
+            discard linux.Signal(unit.forked, 15)
+            unit.phase = "forkterm"
+            unit.budget = clock() + self.StopTimeout
+            self.setTimer("wake", name, clock() + 20000000)
+            return
+        }
+        if unit.mainProcess > 0 {
+            discard linux.Signal(unit.mainProcess, 15)
+            unit.phase = "term"
+            self.setTimer("wake", name, clock() + self.StopTimeout)
+            return
+        }
+        self.killCgroup(&unit, "stop-cgroup-done")
+    }
+
+    fn deadlinePassed(&self, &unit run) void {
+        const phase = text.Copy(unit.phase)
+        const name = text.Copy(unit.name)
+        const limit = spanText(self.startTimeout(unit))
+        if phase == "pre" || phase == "oneshot" || phase == "post" {
+            if unit.helper > 0 {
+                discard linux.Signal(unit.helper, 9)
+            }
+            return
+        }
+        if phase == "fork" {
+            self.killMain(unit)
+            self.failStart(&unit, name + ": forking launcher timed out after " + limit)
+            return
+        }
+        if phase == "ready" {
+            self.killMain(unit)
+            self.failStart(&unit, name + ": start timed out after " + limit + " (no READY=1)")
+            return
+        }
+        if phase == "bus" {
+            self.note(
+                name,
+                "sinit: " + name + ": bus name " + unit.config.BusName + " not acquired within " +
+                limit + "; proceeding without kill"
+            )
+            self.activate(&unit)
+            return
+        }
+        if phase == "pidfile" {
+            self.activate(&unit)
+        }
+    }
+
+    fn wokeCgroup(&self, &unit run) void {
+        const now = clock()
+        const populated = self.Cgroups.Populated(self.groupOf(unit))
+        const busy = match populated {
+            None: false
+            Some(found): found
+        }
+        const followUp = text.Copy(unit.followUp)
+        if !busy {
+            self.resume(&unit, followUp, true)
+            return
+        }
+        if now >= unit.budget {
+            self.resume(&unit, followUp, false)
+            return
+        }
+        self.setTimer("wake", unit.name, now + 20000000)
+    }
+
+    fn wokeForked(&self, &unit run) void {
+        const now = clock()
+        const last = unit.phase == "forkkill" && now >= unit.budget
+        if !linux.Alive(unit.forked) || last {
+            self.killCgroup(&unit, "stop-cgroup-done")
+            return
+        }
+        if now >= unit.budget {
+            discard linux.Signal(unit.forked, 9)
+            unit.phase = "forkkill"
+            unit.budget = now + self.StopTimeout
+        }
+        self.setTimer("wake", unit.name, now + 20000000)
+    }
+
+    fn wokeBus(&self, &unit run) void {
+        if busNameOwned(self.BusSocket, unit.config.BusName) {
+            self.activate(&unit)
+            return
+        }
+        self.setTimer("wake", unit.name, clock() + 100000000)
+    }
+
+    fn woke(&self, &unit run) void {
+        const phase = text.Copy(unit.phase)
+        if phase == "backoff" {
+            self.killCgroup(&unit, "respawn")
+        }
+        if phase == "cgkill" {
+            self.wokeCgroup(&unit)
+        }
+        if phase == "stoppost" && unit.helper > 0 {
+            discard linux.Signal(unit.helper, 9)
+        }
+        if phase == "pidfile" {
+            self.pidFile(&unit)
+        }
+        if phase == "bus" {
+            self.wokeBus(&unit)
+        }
+        if phase == "term" {
+            discard linux.Signal(unit.mainProcess, 9)
+            unit.phase = "kill"
+        }
+        if phase == "forkterm" || phase == "forkkill" {
+            self.wokeForked(&unit)
+        }
+    }
+
+    fn watchdogTick(&self, &unit run) void {
+        if unit.stopping return
+        const now = clock()
+        const interval = unit.config.WatchdogSec
+        if now - unit.lastPing > interval {
+            unit.watchdogPending = true
+            unit.lastPing = now
+            if unit.mainProcess > 0 {
+                self.killHung(&unit)
+            }
+        }
+        self.setTimer("watchdog", unit.name, now + interval / 2)
+    }
+
+    fn killHung(&self, &unit run) void {
+        var target = unit.mainProcess
+        const group = linux.ProcessGroup(unit.mainProcess)
+        match group {
+            Ok(found): {
+                if found == unit.mainProcess {
+                    target = -unit.mainProcess
+                }
+            }
+            Err(error): {}
+        }
+        discard linux.Signal(target, 6)
+        unit.hungTarget = target
+        self.setTimer("hung", unit.name, clock() + self.WatchdogGrace)
+    }
+
+    fn hungGrace(&self, &unit run, last bool) void {
+        const group = self.groupOf(unit)
+        var populated Option<bool> = .None
+        if group != "" {
+            populated = self.Cgroups.Populated(group)
+        }
+        const busy = match populated {
+            None: {
+                discard linux.Signal(unit.hungTarget, 9)
+                return
+            }
+            Some(found): found
+        }
+        if !busy return
+        if last || !self.Cgroups.Kill(group) {
+            discard linux.Signal(unit.hungTarget, 9)
+            return
+        }
+        self.setTimer("hung-last", unit.name, clock() + self.StopTimeout)
+    }
+
+    fn notified(&self, &unit run, message NotifyMessage) void {
+        if message.Ready && !unit.readySeen {
+            unit.readySeen = true
+            if unit.phase == "ready" {
+                self.activate(&unit)
+            } else {
+                if unit.watchdogOnReady {
+                    unit.watchdogOnReady = false
+                    self.setTimer("watchdog", unit.name, clock() + unit.config.WatchdogSec / 2)
+                }
+            }
+        }
+        if message.Watchdog {
+            unit.lastPing = clock()
+        }
+    }
+
+    // Resolves who a unit runs as, reads its environment files and creates
+    // the directories it asks for.
+    fn prepare(self, &unit run) Result<void, String> {
+        const userName = text.Copy(unit.config.User)
+        const groupName = text.Copy(unit.config.Group)
+        unit.hasIdentity = false
+        if userName != "" {
+            const user = self.Accounts.UserNamed(userName)
+            const identity = match user {
+                None: {
+                    return .Err("User=" + userName + ": user: unknown user " + userName)
+                }
+                Some(found): found
+            }
+            unit.hasIdentity = true
+            unit.user = identity.User
+            unit.group = identity.Group
+            var groups = ""
+            var index = 0
+            while index < identity.Groups.Len() {
+                groups += groupNumber(numberOf(identity.Groups.At(index))) + " "
+                index += 1
+            }
+            unit.groups = bootkit.Trim(groups)
+        }
+        if groupName != "" {
+            const group = self.Accounts.GroupNamed(groupName)
+            const id = match group {
+                None: {
+                    return .Err("Group=" + groupName + ": group: unknown group " + groupName)
+                }
+                Some(found): found
+            }
+            if !unit.hasIdentity {
+                unit.hasIdentity = true
+                unit.user = 0
+                unit.groups = ""
+            }
+            unit.group = id
+        }
+        const settings = ReadEnvironmentFiles(unit.config.EnvironmentFiles) else reason {
+            return .Err(reason)
+        }
+        unit.fileEnv = settings
+        self.managedDirectories(unit, self.RunRoot, unit.config.RuntimeDirectory)
+        self.managedDirectories(unit, self.StateRoot, unit.config.StateDirectory)
+        .Ok
+    }
+
+    fn managedDirectories(self, unit run, root String, names bootkit.Names) void {
+        var index = 0
+        while index < names.Len() {
+            const path = root + "/" + names.At(index)
+            index += 1
+            if !makeDirectories(path) continue
+            if unit.hasIdentity {
+                discard linux.ChangeOwner(path, unit.user, unit.group)
+            }
+        }
+    }
+
+    // Begins to start a service. The outcome arrives as a `start-done`
+    // event, with the reason of a failure as its detail.
+    fn Start(&self, name String) void {
+        var unit = newRun(emptyConfig())
+        if !self.take(name, &unit) {
+            self.emit("start-done", name, "unknown unit " + name)
+            return
+        }
+        self.begin(&unit)
+        self.put($unit)
+    }
+
+    fn begin(&self, &unit run) void {
+        const name = text.Copy(unit.name)
+        const met = conditionsMet(unit.config.ConditionPathExists)
+        if unit.dryRun {
+            unit.starting = true
+            if met {
+                self.setState(&unit, "activating")
+                if unit.config.Kind == "oneshot" && !unit.config.RemainAfterExit {
+                    self.setState(&unit, "inactive")
+                } else {
+                    self.setState(&unit, "active")
+                }
+            } else {
+                self.setState(&unit, "inactive")
+            }
+            self.finishStart(&unit, "")
+            return
+        }
+        if unit.state == "active" || unit.state == "activating" {
+            self.emit("start-done", name, "")
+            return
+        }
+        unit.starting = true
+        unit.stopping = false
+        self.setState(&unit, "activating")
+        if !met {
+            unit.phase = ""
+            self.setState(&unit, "inactive")
+            self.finishStart(&unit, "")
+            return
+        }
+        if unit.config.ExecStart.Len() == 0 {
+            self.failStart(&unit, name + ": no ExecStart")
+            return
+        }
+        const prepared = self.prepare(&unit)
+        match prepared {
+            Err(reason): {
+                self.failStart(&unit, name + ": " + reason)
+                return
+            }
+            Ok: {}
+        }
+        unit.startDeadline = clock() + self.startTimeout(unit)
+        self.setTimer("deadline", name, unit.startDeadline)
+        unit.forked = 0
+        unit.phase = "pre"
+        unit.step = 0
+        self.proceed(&unit)
+    }
+
+    // Begins to stop a service. The end arrives as a `stop-done` event. A
+    // start still in progress is given up.
+    fn Stop(&self, name String) void {
+        var unit = newRun(emptyConfig())
+        if !self.take(name, &unit) {
+            self.emit("stop-done", name, "unknown unit " + name)
+            return
+        }
+        if !unit.stopRunning {
+            self.halt(&unit)
+        }
+        self.put($unit)
+    }
+
+    fn halt(&self, &unit run) void {
+        const name = text.Copy(unit.name)
+        unit.stopping = true
+        unit.stopRunning = true
+        self.cancelTimer("wake", name)
+        if unit.helper > 0 {
+            discard linux.Signal(unit.helper, 9)
+            self.processes.forget(format.I32(unit.helper))
+            unit.helper = 0
+        }
+        self.finishStart(&unit, name + ": stopped while starting")
+        self.setState(&unit, "deactivating")
+        unit.phase = "stopcmd"
+        unit.step = 0
+        self.proceed(&unit)
+    }
+
+    fn childEnded(&self, ended linux.Ended) void {
+        const key = format.I32(ended.Process)
+        const entry = self.processes.get(key)
+        if entry == "" return
+        self.processes.forget(key)
+        var unit = newRun(emptyConfig())
+        if !self.take(afterFirstWord(entry), &unit) return
+        if firstWord(entry) == "main" {
+            self.mainEnded(&unit, ExitInfoOf(ended))
+        } else {
+            self.helperEnded(&unit, ExitInfoOf(ended))
+        }
+        self.put($unit)
+    }
+
+    fn reapAll(&self) void {
+        var more = true
+        while more {
+            const ended = linux.Reap()
+            match ended {
+                Err(error): {
+                    more = false
+                }
+                Ok(found): {
+                    more = found.Any()
+                    if more {
+                        self.childEnded(found)
+                    }
+                }
+            }
+        }
+    }
+
+    fn signalsReady(&self) void {
+        var more = true
+        var children = false
+        while more {
+            const arrived = linux.NextSignal(self.signals)
+            match arrived {
+                Err(error): {
+                    more = false
+                }
+                Ok(found): {
+                    if found.Number == 0 {
+                        more = false
+                    }
+                    if found.Number == 17 {
+                        children = true
+                    }
+                    if found.Number != 0 && found.Number != 17 {
+                        self.emit("signal", "", format.I32(found.Number))
+                    }
+                }
+            }
+        }
+        if children {
+            self.reapAll()
+        }
+    }
+
+    fn logReady(&self, descriptor i32, unit String, closed bool) void {
+        var more = true
+        while more {
+            const chunk = linux.ReadSome(descriptor, 65536)
+            match chunk {
+                Err(error): {
+                    more = false
+                    if !linux.NothingYet(error) || closed {
+                        self.unwatch(descriptor)
+                        linux.CloseDescriptor(descriptor)
+                    }
+                }
+                Ok(data): {
+                    const content = lossyText(data)
+                    if content == "" {
+                        more = false
+                        self.unwatch(descriptor)
+                        linux.CloseDescriptor(descriptor)
+                    } else {
+                        self.Logs.Write(unit, content)
+                    }
+                }
+            }
+        }
+    }
+
+    fn notifyReady(&self, descriptor i32, name String) void {
+        var more = true
+        while more {
+            const received = linux.ReceiveDatagram(descriptor, 8192)
+            match received {
+                Err(error): {
+                    more = false
+                }
+                Ok(datagram): {
+                    var unit = newRun(emptyConfig())
+                    if self.take(name, &unit) {
+                        self.notified(&unit, ParseNotify(lossyText(datagram.Data)))
+                        self.put($unit)
+                    }
+                }
+            }
+        }
+    }
+
+    fn descriptorReady(&self, ready linux.Ready) void {
+        if ready.Token == 4294967296 {
+            self.signalsReady()
+            return
+        }
+        const descriptor = i32.From(ready.Token - 8589934592) else {
+            return
+        }
+        const entry = self.watches.get(format.I32(descriptor))
+        if entry == "" {
+            discard self.poller.Forget(descriptor)
+            return
+        }
+        const kind = firstWord(entry)
+        const unit = afterFirstWord(entry)
+        if kind == "log" {
+            self.logReady(descriptor, unit, ready.Closed)
+            return
+        }
+        if kind == "notify" {
+            self.notifyReady(descriptor, unit)
+            return
+        }
+        self.emit("ready", unit, format.I32(descriptor))
+    }
+
+    // Returns the earliest timer as its key, or nothing when none is set.
+    fn earliest(self) String {
+        var best = ""
+        var bestAt i64 = 0
+        var index = 0
+        while index < self.timers.size() {
+            const at = numberOf(self.timers.values.At(index))
+            if best == "" || at < bestAt {
+                best = self.timers.keys.At(index)
+                bestAt = at
+            }
+            index += 1
+        }
+        best
+    }
+
+    fn fire(&self, key String) void {
+        self.timers.forget(key)
+        const kind = firstWord(key)
+        if kind == "alarm" {
+            self.emit("alarm", afterFirstWord(key), "")
+            return
+        }
+        var unit = newRun(emptyConfig())
+        if !self.take(afterFirstWord(key), &unit) return
+        if kind == "wake" {
+            self.woke(&unit)
+        }
+        if kind == "deadline" {
+            self.deadlinePassed(&unit)
+        }
+        if kind == "watchdog" {
+            self.watchdogTick(&unit)
+        }
+        if kind == "hung" {
+            self.hungGrace(&unit, false)
+        }
+        if kind == "hung-last" {
+            self.hungGrace(&unit, true)
+        }
+        self.put($unit)
+    }
+
+    // Waits for the next thing to happen, at most the given number of
+    // milliseconds, and handles it. A negative limit waits for as long as
+    // it takes; an event not taken yet makes it not wait at all.
+    fn Step(&self, limit i64) void {
+        var wait = limit
+        if self.eventKinds.Len() > 0 {
+            wait = 0
+        }
+        const key = self.earliest()
+        if key != "" {
+            var due = (numberOf(self.timers.get(key)) - clock() + 999999) / 1000000
+            if due < 0 {
+                due = 0
+            }
+            if wait < 0 || due < wait {
+                wait = due
+            }
+        }
+        const ready = self.poller.Wait(wait)
+        match ready {
+            Ok(found): {
+                if !found.TimedOut {
+                    self.descriptorReady(found)
+                }
+            }
+            Err(error): {}
+        }
+        var firing = true
+        while firing {
+            const next = self.earliest()
+            if next != "" && numberOf(self.timers.get(next)) <= clock() {
+                self.fire(next)
+            } else {
+                firing = false
+            }
+        }
+    }
+}
+
+// Returns the command lines the current phase of a unit runs.
+fn phaseCommands(unit run) bootkit.Names {
+    if unit.phase == "pre" return bootkit.CopyNames(unit.config.ExecStartPre)
+    if unit.phase == "oneshot" return bootkit.CopyNames(unit.config.ExecStart)
+    if unit.phase == "post" return bootkit.CopyNames(unit.config.ExecStartPost)
+    if unit.phase == "stopcmd" return bootkit.CopyNames(unit.config.ExecStop)
+    if unit.phase == "stoppost" return bootkit.CopyNames(unit.config.ExecStopPost)
+    bootkit.NoNames()
+}
+
+fn narrow32(value i64, otherwise i32) i32 {
+    const narrow = i32.From(value) else {
+        return otherwise
+    }
+    narrow
+}
+
+fn unsigned32(value i64) u32 {
+    const narrow = u32.From(value) else {
+        return 0
+    }
+    narrow
+}
+
+// Names the descriptors handed to a service: its name once for each.
+fn passedNames(descriptors String, fdName String) String {
+    var list = bootkit.NoNames()
+    appendFields(&list, descriptors)
+    var out = ""
+    var index = 0
+    while index < list.Len() {
+        if index > 0 {
+            out += ":"
+        }
+        out += fdName
+        index += 1
+    }
+    out
+}

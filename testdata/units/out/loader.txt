@@ -1,0 +1,200 @@
+== 0 demo.service
+path=/lo/demo.service
+unit demo.service kind=service prefix=demo instance= masked=false
+[Service]
+Type=simple
+ExecStart=/bin/original
+Environment=LOW=1
+Type=exec
+Type=notify
+Environment=B=1
+[Unit]
+Description=from b
+warning: line 5: not a key=value line: "broken line"
+== 0 x.service
+path=/hi/x.service
+unit x.service kind=service prefix=x instance= masked=false
+[Service]
+ExecStart=/bin/high
+== 0 realname.service
+path=/lo/realname.service
+unit realname.service kind=service prefix=realname instance= masked=false
+[Service]
+ExecStart=/bin/real realname.service
+== 0 alias.service
+path=/lo/realname.service
+unit alias.service kind=service prefix=alias instance= masked=false
+[Service]
+ExecStart=/bin/real alias.service
+== 0 masked.service
+path=/hi/masked.service
+unit masked.service kind=service prefix=masked instance= masked=true
+== 0 getty@tty1.service
+path=/lo/getty@.service
+unit getty@tty1.service kind=service prefix=getty instance=tty1 masked=false
+[Unit]
+Description=Getty on tty1 (tty1) of getty as getty@tty1.service
+[Service]
+ExecStart=/sbin/agetty tty1 --file /tty1
+Environment=TEMPLATE=tty1
+Environment=ONLY=tty1
+== 0 getty@tty2.service
+path=/hi/getty@tty2.service
+unit getty@tty2.service kind=service prefix=getty instance=tty2 masked=false
+[Service]
+ExecStart=/sbin/special tty2
+Environment=TEMPLATE=tty2
+== 0 getty@.service
+path=/lo/getty@.service
+unit getty@.service kind=service prefix=getty instance= masked=false
+[Unit]
+Description=Getty on  () of getty as getty@.service
+[Service]
+ExecStart=/sbin/agetty  --file /getty
+Environment=TEMPLATE=
+== 0 none.service
+path=
+unit none.service kind=service prefix=none instance= masked=false
+[Service]
+ExecStart=/bin/dropin-only
+== 0 absent.service
+path=
+unit absent.service kind=service prefix=absent instance= masked=false
+== 0 multi-user.target
+path=/lo/multi-user.target
+unit multi-user.target kind=target prefix=multi-user instance= masked=false
+[Unit]
+Description=Multi-User
+== 0 default.target
+path=/lo/multi-user.target
+unit default.target kind=target prefix=default instance= masked=false
+[Unit]
+Description=Multi-User
+== 0 ident.service
+path=/lo/ident.service
+unit ident.service kind=service prefix=ident instance= masked=false
+[Service]
+ExecStart=/bin/id    /root root 0 /run %
+== 0 selfy.service
+path=/hi/selfy.service
+unit selfy.service kind=service prefix=selfy instance= masked=false
+[Service]
+ExecStart=/bin/selfy
+== 0 dangling.service
+path=
+unit dangling.service kind=service prefix=dangling instance= masked=false
+== 0 esc@dev-disk\x2dby\x2dlabel-x.service
+path=/lo/esc@.service
+unit esc@dev-disk\x2dby\x2dlabel-x.service kind=service prefix=esc instance=dev-disk\x2dby\x2dlabel-x masked=false
+[Service]
+ExecStart=/bin/esc dev/disk-by-label/x dev-disk\x2dby\x2dlabel-x /dev/disk-by-label/x
+== 0 noext
+path=
+unit noext kind= prefix=noext instance= masked=false
+== 0 @.service
+path=
+unit @.service kind=service prefix= instance= masked=false
+enabled multi-user.target wants=["foo.service" "zed.service" "bar.service"] requires=["crit.service"]
+enabled default.target wants=["foo.service" "zed.service" "extra.service" "bar.service"] requires=["crit.service"]
+enabled absent.target wants=[] requires=[]
+enabled selfy.service wants=[] requires=[]
+== 1 demo.service
+path=/lo/demo.service
+unit demo.service kind=service prefix=demo instance= masked=false
+[Service]
+Type=simple
+ExecStart=/bin/original
+Environment=LOW=1
+Type=exec
+Type=notify
+Environment=B=1
+[Unit]
+Description=from b
+warning: line 5: not a key=value line: "broken line"
+== 1 x.service
+path=/hi/x.service
+unit x.service kind=service prefix=x instance= masked=false
+[Service]
+ExecStart=/bin/high
+== 1 realname.service
+path=/lo/realname.service
+unit realname.service kind=service prefix=realname instance= masked=false
+[Service]
+ExecStart=/bin/real realname.service
+== 1 alias.service
+path=/lo/realname.service
+unit alias.service kind=service prefix=alias instance= masked=false
+[Service]
+ExecStart=/bin/real alias.service
+== 1 masked.service
+path=/hi/masked.service
+unit masked.service kind=service prefix=masked instance= masked=true
+== 1 getty@tty1.service
+path=/lo/getty@.service
+unit getty@tty1.service kind=service prefix=getty instance=tty1 masked=false
+[Unit]
+Description=Getty on tty1 (tty1) of getty as getty@tty1.service
+[Service]
+ExecStart=/sbin/agetty tty1 --file /tty1
+Environment=TEMPLATE=tty1
+Environment=ONLY=tty1
+== 1 getty@tty2.service
+path=/hi/getty@tty2.service
+unit getty@tty2.service kind=service prefix=getty instance=tty2 masked=false
+[Service]
+ExecStart=/sbin/special tty2
+Environment=TEMPLATE=tty2
+== 1 getty@.service
+path=/lo/getty@.service
+unit getty@.service kind=service prefix=getty instance= masked=false
+[Unit]
+Description=Getty on  () of getty as getty@.service
+[Service]
+ExecStart=/sbin/agetty  --file /getty
+Environment=TEMPLATE=
+== 1 none.service
+path=
+unit none.service kind=service prefix=none instance= masked=false
+[Service]
+ExecStart=/bin/dropin-only
+== 1 absent.service
+path=
+unit absent.service kind=service prefix=absent instance= masked=false
+== 1 multi-user.target
+path=/lo/multi-user.target
+unit multi-user.target kind=target prefix=multi-user instance= masked=false
+[Unit]
+Description=Multi-User
+== 1 default.target
+path=/lo/multi-user.target
+unit default.target kind=target prefix=default instance= masked=false
+[Unit]
+Description=Multi-User
+== 1 ident.service
+path=/lo/ident.service
+unit ident.service kind=service prefix=ident instance= masked=false
+[Service]
+ExecStart=/bin/id box mid bid /home/u u 1000 /run/user/1000 %
+== 1 selfy.service
+path=/hi/selfy.service
+unit selfy.service kind=service prefix=selfy instance= masked=false
+[Service]
+ExecStart=/bin/selfy
+== 1 dangling.service
+path=
+unit dangling.service kind=service prefix=dangling instance= masked=false
+== 1 esc@dev-disk\x2dby\x2dlabel-x.service
+path=/lo/esc@.service
+unit esc@dev-disk\x2dby\x2dlabel-x.service kind=service prefix=esc instance=dev-disk\x2dby\x2dlabel-x masked=false
+[Service]
+ExecStart=/bin/esc dev/disk-by-label/x dev-disk\x2dby\x2dlabel-x /dev/disk-by-label/x
+== 1 noext
+path=
+unit noext kind= prefix=noext instance= masked=false
+== 1 @.service
+path=
+unit @.service kind=service prefix= instance= masked=false
+enabled multi-user.target wants=["foo.service" "zed.service" "bar.service"] requires=["crit.service"]
+enabled default.target wants=["foo.service" "zed.service" "extra.service" "bar.service"] requires=["crit.service"]
+enabled absent.target wants=[] requires=[]
+enabled selfy.service wants=[] requires=[]

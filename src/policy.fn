@@ -1,0 +1,243 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.fs
+import std.text
+
+// How the main program of a service ended.
+struct ExitInfo {
+    Code i32
+    Signaled bool
+    Signal i32
+    // Tells that the manager ended it for missing its watchdog deadline.
+    Watchdog bool
+
+    // Reports whether the program ended by itself with status zero.
+    fn Clean(self) bool {
+        !self.Signaled && self.Code == 0
+    }
+}
+
+// Describes an exit collected from the kernel.
+fn ExitInfoOf(ended linux.Ended) ExitInfo {
+    ExitInfo {
+        Code = ended.Code
+        Signaled = ended.Signaled()
+        Signal = ended.Signal
+        Watchdog = false
+    }
+}
+
+// Reports whether a restart mode asks to start the service again after
+// this exit.
+fn ShouldRestart(mode String, exit ExitInfo) bool {
+    if mode == "always" return true
+    if mode == "on-success" return exit.Clean()
+    if mode == "on-failure" return !exit.Clean() || exit.Watchdog
+    if mode == "on-abnormal" return exit.Signaled || exit.Watchdog
+    if mode == "on-abort" return exit.Signaled && exit.Signal == 6
+    if mode == "on-watchdog" return exit.Watchdog
+    false
+}
+
+fn quotedValue(value String) bool {
+    const size = text.ByteLen(value)
+    if size < 2 return false
+    const first = bootkit.ByteAt(value, 0)
+    (first == 34 || first == 39) && bootkit.ByteAt(value, size - 1) == first
+}
+
+// Adds the `NAME=value` settings of an environment file. Blank lines,
+// comments and lines without a name are skipped; one pair of quotes around
+// a value is dropped.
+fn appendEnvironment(&out bootkit.Names, content String) void {
+    const size = text.ByteLen(content)
+    var start u64 = 0
+    var index u64 = 0
+    while index <= size {
+        if index == size || bootkit.ByteAt(content, index) == 10 {
+            appendSetting(&out, bootkit.Trim(bootkit.Slice(content, start, index)))
+            start = index + 1
+        }
+        index += 1
+    }
+}
+
+fn appendSetting(&out bootkit.Names, line String) void {
+    if line == "" || text.StartsWith(line, "#") || text.StartsWith(line, ";") return
+    const equals = firstIndex(line, 61)
+    if equals < 0 return
+    const at = u64.From(equals) else {
+        return
+    }
+    const key = bootkit.Trim(bootkit.Slice(line, 0, at))
+    if key == "" return
+    var value = bootkit.Trim(bootkit.Slice(line, at + 1, text.ByteLen(line)))
+    if quotedValue(value) {
+        value = bootkit.Slice(value, 1, text.ByteLen(value) - 1)
+    }
+    out.Append(key + "=" + value)
+}
+
+fn missingFile(path String) bool {
+    const status = linux.Status(path)
+    match status {
+        Ok(found): false
+        Err(error): match error {
+            NotFound: true
+            _: false
+        }
+    }
+}
+
+// Reads the environment files a service names. Each entry may list several
+// paths; a path with a leading `-` may be missing.
+fn ReadEnvironmentFiles(specs bootkit.Names) Result<bootkit.Names, String> {
+    var out = bootkit.NoNames()
+    var paths = bootkit.NoNames()
+    var index = 0
+    while index < specs.Len() {
+        appendFields(&paths, specs.At(index))
+        index += 1
+    }
+    index = 0
+    while index < paths.Len() {
+        var path = paths.At(index)
+        index += 1
+        const optional = text.StartsWith(path, "-")
+        if optional {
+            path = bootkit.Slice(path, 1, text.ByteLen(path))
+        }
+        const content = fs.ReadTextSync(path, 4194304) else {
+            if missingFile(path) {
+                if optional continue
+                return .Err(
+                    "EnvironmentFile=" + path + ": open " + path + ": no such file or directory"
+                )
+            }
+            return .Err("EnvironmentFile=" + path + ": cannot read " + path)
+        }
+        appendEnvironment(&out, content)
+    }
+    .Ok(out)
+}
+
+// What a service told its manager through the notify socket.
+struct NotifyMessage {
+    Ready bool
+    Reloading bool
+    Stopping bool
+    Watchdog bool
+    WatchdogTrigger bool
+    Barrier bool
+    FDStore bool
+    FDName String
+    Status String
+    Errno i64
+    MainPID i64
+    HasMainPID bool
+}
+
+fn noMessage() NotifyMessage {
+    NotifyMessage {
+        Ready = false
+        Reloading = false
+        Stopping = false
+        Watchdog = false
+        WatchdogTrigger = false
+        Barrier = false
+        FDStore = false
+        FDName = ""
+        Status = ""
+        Errno = 0
+        MainPID = 0
+        HasMainPID = false
+    }
+}
+
+fn applyNotifyNumber(&message NotifyMessage, key String, value String) void {
+    const number = wholeNumber(value)
+    const found = match number {
+        None: {
+            return
+        }
+        Some(parsed): parsed
+    }
+    if key == "ERRNO" {
+        message.Errno = found
+        return
+    }
+    message.MainPID = found
+    message.HasMainPID = true
+}
+
+fn applyNotifyFlag(&message NotifyMessage, key String, value String) void {
+    const set = value == "1"
+    if key == "READY" {
+        message.Ready = set
+    }
+    if key == "RELOADING" {
+        message.Reloading = set
+    }
+    if key == "STOPPING" {
+        message.Stopping = set
+    }
+    if key == "FDSTORE" {
+        message.FDStore = set
+    }
+    if key == "BARRIER" {
+        message.Barrier = set
+    }
+}
+
+fn applyNotifyLine(&message NotifyMessage, read String) void {
+    var line = text.Copy(read)
+    while text.EndsWith(line, "\r") {
+        line = bootkit.Slice(line, 0, text.ByteLen(line) - 1)
+    }
+    const equals = firstIndex(line, 61)
+    if equals < 0 return
+    const at = u64.From(equals) else {
+        return
+    }
+    const key = bootkit.Slice(line, 0, at)
+    const value = bootkit.Slice(line, at + 1, text.ByteLen(line))
+    if key == "STATUS" {
+        message.Status = value
+        return
+    }
+    if key == "FDNAME" {
+        message.FDName = value
+        return
+    }
+    if key == "ERRNO" || key == "MAINPID" {
+        applyNotifyNumber(&message, key, value)
+        return
+    }
+    if key == "WATCHDOG" {
+        if value == "trigger" {
+            message.WatchdogTrigger = true
+        } else {
+            message.Watchdog = value == "1"
+        }
+        return
+    }
+    applyNotifyFlag(&message, key, value)
+}
+
+// Reads a notify datagram: `NAME=value` lines such as `READY=1`.
+fn ParseNotify(content String) NotifyMessage {
+    var message = noMessage()
+    const size = text.ByteLen(content)
+    var start u64 = 0
+    var index u64 = 0
+    while index <= size {
+        if index == size || bootkit.ByteAt(content, index) == 10 {
+            applyNotifyLine(&message, bootkit.Slice(content, start, index))
+            start = index + 1
+        }
+        index += 1
+    }
+    message
+}

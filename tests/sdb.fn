@@ -1,0 +1,108 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.env
+import std.fs
+import std.text
+
+test "the session socket drives the debug and SIX bridges as the reference does" {
+    if linux.User() != 0 return
+    const wanted = fs.ReadTextSync("testdata/control/out/go-sdb.txt", 4194304) else {
+        panic("no reference")
+    }
+    const specification = fs.ReadTextSync("testdata/control/tree-sdb.txt", 65536) else {
+        panic("no tree")
+    }
+    const here = fs.Canonicalize("testdata/control") else {
+        panic("no test data")
+    }
+    const scratch = fs.CreateTempDirectory(loaderScratch(), "atom-sdb-") else {
+        panic("cannot create a directory")
+    }
+    const root = scratch + "/units"
+    discard fs.CreateDirectory(root)
+    discard fs.CreateDirectory(scratch + "/six")
+    discard fs.CreateDirectory(scratch + "/efi")
+    expect(bootkit.WritesText(scratch + "/bridge", ""))
+    buildTree(root, specification)
+    var paths = bootkit.NoNames()
+    paths.Append(text.Copy(root))
+    var identity = NoSpecifiers()
+    identity.RuntimeDir = text.Copy(scratch)
+    const created = NewEngine("")
+    var engine = match created {
+        Err(reason): panic(reason)
+        Ok(found): found
+    }
+    engine.LogsOn = true
+    engine.StopTimeout = 300000000
+    var manager = NewManager($engine, Loader { Paths = paths Identity = identity })
+    manager.Build("boot.target")
+    var control = NewControl()
+    control.Sdb.Marker = scratch + "/sdb/enabled"
+    control.Sdb.GroupID = 0
+    control.Sdb.SixMarker = scratch + "/six/enabled"
+    control.Sdb.SixBootState = scratch + "/efi/boot-state"
+    control.Sdb.SixDownload = scratch + "/dl.tmp"
+    control.Sdb.SixBridge = scratch + "/bridge"
+    const socket = scratch + "/dir/sdb.sock"
+    const listening = control.ListenSDB(&manager, socket)
+    match listening {
+        Err(reason): panic(reason)
+        Ok: {}
+    }
+    const python = lookPath("python3", manager.Engine.SearchPath)
+    var program = linux.NewProgram(
+        python,
+        "python3\0" + here + "/client.py\0" + socket + "\0" + here + "/requests-sdb.txt\0"
+    )
+    program.Environment = "S=" + scratch + "\0PATH=" + manager.Engine.SearchPath + "\0"
+    const ends = linux.Pipe() else {
+        panic("no pipe")
+    }
+    program.Output = ends.Writer
+    program.Error = ends.Writer
+    const started = linux.Start(program)
+    linux.CloseDescriptor(ends.Writer)
+    match started {
+        Err(error): panic("cannot start the client")
+        Ok(process): {}
+    }
+    discard linux.DoNotWait(ends.Reader)
+    var out = ""
+    var open = true
+    const until = clock() + 60000000000
+    while open && clock() < until {
+        serveControl(&manager, &control, 20)
+        const chunk = linux.ReadSome(ends.Reader, 65536)
+        match chunk {
+            Err(error): {
+                open = linux.NothingYet(error)
+            }
+            Ok(data): {
+                const piece = lossyText(data)
+                open = piece != ""
+                out += piece
+            }
+        }
+    }
+    linux.CloseDescriptor(ends.Reader)
+    control.Close(&manager)
+    manager.StopUnit("end", "sdbd.service")
+    manager.StopUnit("end", "six-bridge.service")
+    serveControl(&manager, &control, 800)
+    out = replaced(out, scratch, "%t")
+    const keep = env.Get("ATOM_SDB_OUT")
+    match keep {
+        Ok(found): match found {
+            Some(path): {
+                discard bootkit.WritesText(path, out)
+            }
+            None: {}
+        }
+        Err(error): {}
+    }
+    discard fs.RemoveTree(scratch, 4096, 16)
+    expect(out == wanted)
+}

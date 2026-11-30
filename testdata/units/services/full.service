@@ -1,0 +1,42 @@
+[Unit]
+ConditionPathExists=/a
+ConditionPathExists=!/b
+StartLimitIntervalSec=30
+StartLimitBurst=3
+[Service]
+Type= Notify 
+ExecStartPre=-/bin/pre one "two words" \x
+ExecStartPre=+@!:/bin/all a
+ExecStart=/bin/main --flag 'single q' "dq \"in\" \n" tail\ joined
+ExecStartPost=/bin/post
+ExecStop=/bin/stop
+ExecStopPost=-/bin/stoppost
+Environment=A=1 B=2
+Environment=C=3
+EnvironmentFile=/etc/env
+EnvironmentFile=-/etc/env2
+WorkingDirectory=/var/x
+RemainAfterExit=yes
+NotifyAccess=all
+PIDFile=/run/x.pid
+BusName=org.x
+User=u
+Group=g
+RuntimeDirectory=x y
+StateDirectory=z
+Restart=on-failure
+RestartSec=2
+WatchdogSec=30s
+TimeoutSec=5
+Nice=-5
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=50
+IOSchedulingClass=best-effort
+IOSchedulingPriority=2
+Slice=user-1000.slice
+CPUWeight=200
+IOWeight=50
+CPUQuota=150%
+MemoryMax=512M
+MemoryHigh=infinity
+TasksMax=100

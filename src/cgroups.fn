@@ -1,0 +1,178 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.bytes
+import std.format
+import std.fs
+import std.text
+
+// The control group tree services are placed in.
+struct Cgroups {
+    Root String
+
+    // Returns the path of a group given relative to the root.
+    fn Abs(self, group String) String {
+        if group == "" return text.Copy(self.Root)
+        self.Root + "/" + group
+    }
+
+    // Creates a group and the groups above it.
+    fn Create(self, group String) bool {
+        makeDirectories(self.Abs(group))
+    }
+
+    // Removes a group that holds no process and no group.
+    fn Remove(self, group String) bool {
+        const removed = fs.RemoveEmptyDirectory(self.Abs(group))
+        match removed {
+            Ok: true
+            Err(error): false
+        }
+    }
+
+    fn write(self, group String, file String, content String) bool {
+        const written = linux.WriteWhole(self.Abs(group) + "/" + file, bytes.FromText(content))
+        match written {
+            Ok: true
+            Err(error): false
+        }
+    }
+
+    // Moves a process into a group.
+    fn AddProcess(self, group String, process i32) bool {
+        self.write(group, "cgroup.procs", format.I32(process))
+    }
+
+    // Reports whether a group or any group below it holds a process, or
+    // nothing when the group cannot be read.
+    fn Populated(self, group String) Option<bool> {
+        const content = fs.ReadTextSync(self.Abs(group) + "/cgroup.events", 65536) else {
+            return .None
+        }
+        const size = text.ByteLen(content)
+        var start u64 = 0
+        var index u64 = 0
+        while index <= size {
+            if index == size || bootkit.ByteAt(content, index) == 10 {
+                const line = bootkit.Trim(bootkit.Slice(content, start, index))
+                if text.StartsWith(line, "populated ") return .Some(line == "populated 1")
+                start = index + 1
+            }
+            index += 1
+        }
+        .Some(false)
+    }
+
+    // Ends every process of a group at once.
+    fn Kill(self, group String) bool {
+        self.write(group, "cgroup.kill", "1")
+    }
+
+    // Lets the groups below a group use the listed controllers, names
+    // between spaces.
+    fn EnableControllers(self, group String, controllers String) bool {
+        var names = bootkit.NoNames()
+        appendFields(&names, controllers)
+        if names.Len() == 0 return true
+        var content = ""
+        var index = 0
+        while index < names.Len() {
+            if index > 0 {
+                content += " "
+            }
+            content += "+" + names.At(index)
+            index += 1
+        }
+        self.write(group, "cgroup.subtree_control", content)
+    }
+
+    // Writes the limits of a group; stops at the first the kernel refuses.
+    fn Apply(self, group String, limits Limits) bool {
+        if limits.MemoryMax != "" && !self.write(group, "memory.max", limits.MemoryMax) {
+            return false
+        }
+        if limits.MemoryHigh != "" && !self.write(group, "memory.high", limits.MemoryHigh) {
+            return false
+        }
+        if limits.CPUQuotaPercent > 0 {
+            const quota = format.I64(limits.CPUQuotaPercent * 100000 / 100) + " 100000"
+            if !self.write(group, "cpu.max", quota) return false
+        }
+        if limits.CPUWeight > 0 && !self.write(group, "cpu.weight", format.I64(limits.CPUWeight)) {
+            return false
+        }
+        if limits.TasksMax != "" && !self.write(group, "pids.max", limits.TasksMax) return false
+        if limits.IOWeight > 0 && !self.write(group, "io.weight", format.I64(limits.IOWeight)) {
+            return false
+        }
+        true
+    }
+
+    // Turns on I/O cost accounting for every disk listed under a `block`
+    // directory of sysfs, and returns the disks it was turned on for.
+    fn EnableIOCost(self, block String) bootkit.Names {
+        var enabled = bootkit.NoNames()
+        const control = self.Root + "/io.cost.qos"
+        if !bootkit.PathExists(control) return enabled
+        const disks = bootkit.ChildNames(block).Sorted()
+        var index = 0
+        while index < disks.Len() {
+            const disk = disks.At(index)
+            index += 1
+            if costless(disk) continue
+            const device = fs.ReadTextSync(block + "/" + disk + "/dev", 64) else {
+                continue
+            }
+            if appendLine(control, bootkit.Trim(device) + " enable=1\n") {
+                enabled.Append($disk)
+            }
+        }
+        enabled
+    }
+}
+
+// Creates the handle of the tree mounted at the usual place.
+fn NewCgroups() Cgroups {
+    Cgroups { Root = "/sys/fs/cgroup" }
+}
+
+fn costless(disk String) bool {
+    var prefixes = bootkit.NoNames()
+    appendFields(&prefixes, "loop ram zram dm- md sr fd nbd mtdblock")
+    var index = 0
+    while index < prefixes.Len() {
+        if text.StartsWith(disk, prefixes.At(index)) return true
+        index += 1
+    }
+    false
+}
+
+// Writes a line at the end of a file that is already there.
+fn appendLine(path String, line String) bool {
+    const descriptor = linux.OpenToAppend(path) else {
+        return false
+    }
+    const written = linux.WriteSome(descriptor, bytes.FromText(line))
+    linux.CloseDescriptor(descriptor)
+    match written {
+        Ok(count): count == text.ByteLen(line)
+        Err(error): false
+    }
+}
+
+// Creates a directory and every missing directory above it.
+fn makeDirectories(path String) bool {
+    var index u64 = 1
+    const size = text.ByteLen(path)
+    while index <= size {
+        if index == size || bootkit.ByteAt(path, index) == 47 {
+            discard fs.CreateDirectory(bootkit.Slice(path, 0, index))
+        }
+        index += 1
+    }
+    const made = fs.IsDirectory(path) else {
+        return false
+    }
+    made
+}

@@ -1,0 +1,8 @@
+notify ready=true reloading=false stopping=false watchdog=false trigger=false barrier=false fdstore=false fdname="" status="" errno=0 mainpid=0 has=false
+notify ready=true reloading=false stopping=false watchdog=false trigger=false barrier=false fdstore=false fdname="" status="Up and running" errno=0 mainpid=4242 has=true
+notify ready=false reloading=false stopping=false watchdog=true trigger=false barrier=false fdstore=false fdname="" status="" errno=5 mainpid=0 has=false
+notify ready=false reloading=false stopping=false watchdog=false trigger=true barrier=false fdstore=false fdname="" status="" errno=0 mainpid=0 has=false
+notify ready=false reloading=true stopping=true watchdog=false trigger=false barrier=true fdstore=true fdname="stash" status="" errno=0 mainpid=0 has=false
+notify ready=false reloading=false stopping=false watchdog=false trigger=false barrier=false fdstore=false fdname="" status="a=b" errno=0 mainpid=0 has=false
+notify ready=false reloading=false stopping=false watchdog=false trigger=false barrier=false fdstore=false fdname="" status="" errno=0 mainpid=0 has=false
+notify ready=false reloading=false stopping=false watchdog=false trigger=false barrier=false fdstore=false fdname="" status="" errno=0 mainpid=0 has=false

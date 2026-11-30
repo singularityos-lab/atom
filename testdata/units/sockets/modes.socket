@@ -1,0 +1,5 @@
+[Socket]
+ListenStream=/x
+SocketMode= 600 
+Accept= TRUE 
+MaxConnections= 12 

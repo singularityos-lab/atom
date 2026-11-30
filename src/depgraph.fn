@@ -1,0 +1,490 @@
+package sinty.atom
+
+import bootkit
+import std.format
+import std.parse
+import std.text
+
+// The dependencies one unit declares.
+struct GraphUnit {
+    Name String
+    After bootkit.Names
+    Before bootkit.Names
+    Requires bootkit.Names
+    Requisite bootkit.Names
+    Wants bootkit.Names
+    BindsTo bootkit.Names
+    PartOf bootkit.Names
+    Conflicts bootkit.Names
+}
+
+// Reads the dependencies of a unit, with the ordering every service,
+// socket and timer has unless it opts out.
+fn GraphUnitOf(unit UnitFile) GraphUnit {
+    var out = GraphUnit {
+        Name = text.Copy(unit.Name)
+        After = unit.Words("Unit", "After")
+        Before = unit.Words("Unit", "Before")
+        Requires = unit.Words("Unit", "Requires")
+        Requisite = unit.Words("Unit", "Requisite")
+        Wants = unit.Words("Unit", "Wants")
+        BindsTo = unit.Words("Unit", "BindsTo")
+        PartOf = unit.Words("Unit", "PartOf")
+        Conflicts = unit.Words("Unit", "Conflicts")
+    }
+    if !unit.Bool("Unit", "DefaultDependencies", true) return out
+    if unit.Kind == "service" {
+        out.After.Append("sysinit.target")
+        out.After.Append("basic.target")
+    }
+    if unit.Kind == "socket" {
+        out.After.Append("sysinit.target")
+        out.Before.Append("sockets.target")
+    }
+    if unit.Kind == "timer" {
+        out.After.Append("sysinit.target")
+        out.Before.Append("timers.target")
+    }
+    out
+}
+
+// A table of pairs of names, such as "this unit waits on that one".
+struct pairs {
+    left bootkit.Names
+    right bootkit.Names
+
+    fn add(&self, left String, right String) void {
+        if self.has(left, right) return
+        self.left.Append(text.Copy(left))
+        self.right.Append(text.Copy(right))
+    }
+
+    // Returns the position of a pair, or -1 when it is not there.
+    fn find(self, left String, right String) i32 {
+        var index = self.left.FindFrom(left, 0)
+        while index >= 0 {
+            if self.right.At(index) == right return index
+            index = self.left.FindFrom(left, index + 1)
+        }
+        - 1
+    }
+
+    fn has(self, left String, right String) bool {
+        self.find(left, right) >= 0
+    }
+
+    fn remove(&self, left String, right String) void {
+        const index = self.find(left, right)
+        if index < 0 return
+        self.left = self.left.WithoutAt(index)
+        self.right = self.right.WithoutAt(index)
+    }
+
+    // Returns the right names paired with a left name, as they were added.
+    fn listed(self, left String) bootkit.Names {
+        var out = bootkit.NoNames()
+        var index = self.left.FindFrom(left, 0)
+        while index >= 0 {
+            out.Append(self.right.At(index))
+            index = self.left.FindFrom(left, index + 1)
+        }
+        out
+    }
+
+    // Returns the right names paired with a left name, sorted.
+    fn of(self, left String) bootkit.Names {
+        self.listed(left).Sorted()
+    }
+}
+
+fn noPairs() pairs {
+    pairs { left = bootkit.NoNames() right = bootkit.NoNames() }
+}
+
+// The units known to the manager and what each declares.
+struct Graph {
+    names bootkit.Names
+    edges pairs
+    kinds bootkit.Names
+
+    // Counts the units.
+    fn Len(self) i32 {
+        self.names.Len()
+    }
+
+    // Reports whether a unit of that name was added.
+    fn Has(self, name String) bool {
+        self.names.Contains(name)
+    }
+
+    fn forget(&self, name String) void {
+        var left = bootkit.NoNames()
+        var right = bootkit.NoNames()
+        var kinds = bootkit.NoNames()
+        var index = 0
+        while index < self.kinds.Len() {
+            if self.edges.left.At(index) != name {
+                left.Append(self.edges.left.At(index))
+                right.Append(self.edges.right.At(index))
+                kinds.Append(self.kinds.At(index))
+            }
+            index += 1
+        }
+        self.edges = pairs { left = left right = right }
+        self.kinds = kinds
+    }
+
+    fn link(&self, name String, kind String, targets bootkit.Names) void {
+        var index = 0
+        while index < targets.Len() {
+            self.edges.left.Append(text.Copy(name))
+            self.edges.right.Append(targets.At(index))
+            self.kinds.Append(text.Copy(kind))
+            index += 1
+        }
+    }
+
+    // Adds a unit, in place of one of the same name.
+    fn Add(&self, unit GraphUnit) void {
+        if self.names.Contains(unit.Name) {
+            self.forget(unit.Name)
+        } else {
+            self.names.Append(text.Copy(unit.Name))
+        }
+        self.link(unit.Name, "after", unit.After)
+        self.link(unit.Name, "before", unit.Before)
+        self.link(unit.Name, "requires", unit.Requires)
+        self.link(unit.Name, "requisite", unit.Requisite)
+        self.link(unit.Name, "wants", unit.Wants)
+        self.link(unit.Name, "bindsto", unit.BindsTo)
+        self.link(unit.Name, "partof", unit.PartOf)
+        self.link(unit.Name, "conflicts", unit.Conflicts)
+    }
+
+    // Returns what a unit declares under one kind of dependency, in order.
+    fn Declared(self, name String, kind String) bootkit.Names {
+        var out = bootkit.NoNames()
+        var index = self.edges.left.FindFrom(name, 0)
+        while index >= 0 {
+            if self.kinds.At(index) == kind {
+                out.Append(self.edges.right.At(index))
+            }
+            index = self.edges.left.FindFrom(name, index + 1)
+        }
+        out
+    }
+}
+
+// Creates a graph with no units.
+fn NewGraph() Graph {
+    Graph { names = bootkit.NoNames() edges = noPairs() kinds = bootkit.NoNames() }
+}
+
+// The order in which to start, or stop, the units a goal pulls in.
+struct Plan {
+    // Lists the units of the plan, sorted.
+    Units bootkit.Names
+    // Holds one text a layer: the units that may run together, sorted and
+    // separated by spaces. A layer waits for the ones before it.
+    Layers bootkit.Names
+    // Lists the units that were asked for and are not known.
+    Missing bootkit.Names
+    // Lists the ordering edges dropped to break a cycle, as `before->after`.
+    BrokenEdges bootkit.Names
+    // Lists the pairs of units of the plan that conflict, as `one other`.
+    Conflicts bootkit.Names
+    waits pairs
+
+    // Returns the units of the plan a unit waits on, sorted.
+    fn WaitsOn(self, name String) bootkit.Names {
+        self.waits.of(name)
+    }
+}
+
+fn appendAll(&out bootkit.Names, values bootkit.Names) void {
+    var index = 0
+    while index < values.Len() {
+        out.Append(values.At(index))
+        index += 1
+    }
+}
+
+// Collects the units a goal pulls in, and the names asked for that no unit
+// has.
+fn closureOf(graph Graph, goal String, &missing bootkit.Names) bootkit.Names {
+    var closure = bootkit.NoNames()
+    var queue = bootkit.NoNames()
+    queue.Append(text.Copy(goal))
+    var next = 0
+    while next < queue.Len() {
+        const name = queue.At(next)
+        next += 1
+        if closure.Contains(name) continue
+        if !graph.Has(name) {
+            if name != goal && !missing.Contains(name) {
+                missing.Append(text.Copy(name))
+            }
+            continue
+        }
+        closure.Append(text.Copy(name))
+        appendAll(&queue, graph.Declared(name, "requires"))
+        appendAll(&queue, graph.Declared(name, "requisite"))
+        appendAll(&queue, graph.Declared(name, "wants"))
+        appendAll(&queue, graph.Declared(name, "bindsto"))
+    }
+    closure
+}
+
+// Adds the conflicts one unit of the plan declares against the others.
+fn addConflicts(
+    &found bootkit.Names,
+    name String,
+    declared bootkit.Names,
+    closure bootkit.Names
+) void {
+    var index = 0
+    while index < declared.Len() {
+        const against = declared.At(index)
+        index += 1
+        if !closure.Contains(against) continue
+        var pair = name + " " + against
+        if text.Compare(against, name) < 0 {
+            pair = against + " " + name
+        }
+        if !found.Contains(pair) {
+            found.Append($pair)
+        }
+    }
+}
+
+fn conflictsIn(graph Graph, closure bootkit.Names) bootkit.Names {
+    var found = bootkit.NoNames()
+    var index = 0
+    while index < closure.Len() {
+        const name = closure.At(index)
+        addConflicts(&found, name, graph.Declared(name, "conflicts"), closure)
+        index += 1
+    }
+    found.Sorted()
+}
+
+fn waitsIn(graph Graph, closure bootkit.Names) pairs {
+    var waits = noPairs()
+    var index = 0
+    while index < closure.Len() {
+        const name = closure.At(index)
+        const after = graph.Declared(name, "after")
+        var edge = 0
+        while edge < after.Len() {
+            if closure.Contains(after.At(edge)) {
+                waits.add(name, after.At(edge))
+            }
+            edge += 1
+        }
+        const before = graph.Declared(name, "before")
+        edge = 0
+        while edge < before.Len() {
+            if closure.Contains(before.At(edge)) {
+                waits.add(before.At(edge), name)
+            }
+            edge += 1
+        }
+        index += 1
+    }
+    waits
+}
+
+// The colours of a depth-first walk: units being visited and units done.
+struct walk {
+    gray bootkit.Names
+    black bootkit.Names
+    broken String
+}
+
+// Walks the units a unit waits on, and drops the first edge that closes a
+// cycle. Reports whether it dropped one.
+fn visit(&waits pairs, &state walk, name String) bool {
+    state.gray.Append(text.Copy(name))
+    const predecessors = waits.of(name)
+    var index = 0
+    while index < predecessors.Len() {
+        const predecessor = predecessors.At(index)
+        index += 1
+        if state.gray.Contains(predecessor) {
+            waits.remove(name, predecessor)
+            state.broken = predecessor + "->" + name
+            return true
+        }
+        if !state.black.Contains(predecessor) {
+            if visit(&waits, &state, predecessor) return true
+        }
+    }
+    state.gray = state.gray.Without(name)
+    state.black.Append(text.Copy(name))
+    false
+}
+
+// Drops ordering edges until no cycle is left, and lists them.
+fn breakCycles(&waits pairs, nodes bootkit.Names) bootkit.Names {
+    var broken = bootkit.NoNames()
+    var removed = true
+    while removed {
+        removed = false
+        var state = walk { gray = bootkit.NoNames() black = bootkit.NoNames() broken = "" }
+        var index = 0
+        while index < nodes.Len() && !removed {
+            const name = nodes.At(index)
+            index += 1
+            if state.gray.Contains(name) || state.black.Contains(name) continue
+            if visit(&waits, &state, name) {
+                broken.Append(text.Copy(state.broken))
+                removed = true
+            }
+        }
+    }
+    broken
+}
+
+// How deep each unit sits: one more than the deepest unit it waits on.
+struct depths {
+    names bootkit.Names
+    values bootkit.Names
+
+    fn of(self, name String) i64 {
+        const index = self.names.Find(name)
+        if index < 0 return -1
+        const value = parse.I64(self.values.At(index)) else {
+            return -1
+        }
+        value
+    }
+
+    fn set(&self, name String, depth i64) void {
+        self.names.Append(text.Copy(name))
+        self.values.Append(format.I64(depth))
+    }
+}
+
+fn depthOf(waits pairs, &known depths, name String) i64 {
+    const cached = known.of(name)
+    if cached >= 0 return cached
+    var deepest i64 = -1
+    const predecessors = waits.of(name)
+    var index = 0
+    while index < predecessors.Len() {
+        const depth = depthOf(waits, &known, predecessors.At(index))
+        if depth > deepest {
+            deepest = depth
+        }
+        index += 1
+    }
+    known.set(name, deepest + 1)
+    deepest + 1
+}
+
+// Returns the units at one depth, separated by spaces.
+fn layerAt(known depths, nodes bootkit.Names, level i64) String {
+    var layer = ""
+    var index = 0
+    while index < nodes.Len() {
+        if known.of(nodes.At(index)) == level {
+            if layer != "" {
+                layer += " "
+            }
+            layer += nodes.At(index)
+        }
+        index += 1
+    }
+    layer
+}
+
+fn layersOf(waits pairs, nodes bootkit.Names) bootkit.Names {
+    var known = depths { names = bootkit.NoNames() values = bootkit.NoNames() }
+    var deepest i64 = 0
+    var index = 0
+    while index < nodes.Len() {
+        const depth = depthOf(waits, &known, nodes.At(index))
+        if depth > deepest {
+            deepest = depth
+        }
+        index += 1
+    }
+    var layers = bootkit.NoNames()
+    var level i64 = 0
+    while level <= deepest {
+        layers.Append(layerAt(known, nodes, level))
+        level += 1
+    }
+    layers
+}
+
+methods Graph {
+    // Plans the start of a goal: everything it requires or wants, in layers
+    // that respect the declared ordering.
+    fn PlanStart(self, goal String) Plan {
+        var missing = bootkit.NoNames()
+        const closure = closureOf(self, goal, &missing).Sorted()
+        var waits = waitsIn(self, closure)
+        const broken = breakCycles(&waits, closure)
+        Plan {
+            Units = bootkit.CopyNames(closure)
+            Layers = layersOf(waits, closure)
+            Missing = missing.Sorted()
+            BrokenEdges = broken
+            Conflicts = conflictsIn(self, closure)
+            waits = waits
+        }
+    }
+
+    // Plans the stop of a goal: the layers of its start, last first.
+    fn PlanStop(self, goal String) Plan {
+        var plan = self.PlanStart(goal)
+        var reversed = bootkit.NoNames()
+        var index = plan.Layers.Len()
+        while index > 0 {
+            index -= 1
+            reversed.Append(plan.Layers.At(index))
+        }
+        plan.Layers = reversed
+        plan
+    }
+}
+
+methods Plan {
+    // Describes the plan as text, for logs and for comparison.
+    fn Dump(self) String {
+        var out = "units: " + joinNames(self.Units) + "\n"
+        var index = 0
+        while index < self.Layers.Len() {
+            out += "layer " + format.I32(index) + ": " + self.Layers.At(index) + "\n"
+            index += 1
+        }
+        out += "missing: " + joinNames(self.Missing) + "\n"
+        out += "broken: " + joinNames(self.BrokenEdges) + "\n"
+        index = 0
+        while index < self.Conflicts.Len() {
+            out += "conflict: " + self.Conflicts.At(index) + "\n"
+            index += 1
+        }
+        index = 0
+        while index < self.Units.Len() {
+            const name = self.Units.At(index)
+            out += "waits " + name + ": " + joinNames(self.WaitsOn(name)) + "\n"
+            index += 1
+        }
+        out
+    }
+}
+
+fn joinNames(values bootkit.Names) String {
+    var out = ""
+    var index = 0
+    while index < values.Len() {
+        if index > 0 {
+            out += " "
+        }
+        out += values.At(index)
+        index += 1
+    }
+    out
+}

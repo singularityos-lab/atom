@@ -1,0 +1,11 @@
+[Service]
+ExecStart=/bin/true
+TimeoutSec=5
+TimeoutStartSec=9
+Restart=always
+Type=oneshot
+IOSchedulingPriority=6
+TasksMax=infinity
+MemoryMax=3g
+MemoryHigh=10
+CPUQuota=20

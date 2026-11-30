@@ -1,0 +1,145 @@
+package sinty.atom
+
+import bootkit
+import std.text
+
+// The last lines one unit printed.
+struct logRing {
+    unit String
+    // Hold full groups of lines, the oldest first, each line ended by a
+    // line feed.
+    segments bootkit.Names
+    current String
+    count i32
+    // Holds what was printed after the last line feed.
+    partial String
+}
+
+struct ringNode {
+    value logRing
+    next Option<own ringNode>
+}
+
+// Takes the ring of a unit out of a list; `out` is left alone when the
+// unit has none.
+fn ringTaken($node Option<own ringNode>, unit String, &out logRing) Option<own ringNode> {
+    match node {
+        None: .None
+        Some(held): {
+            const ringNode { value as kept next } = held
+            if kept.unit == unit {
+                out = kept
+                return next
+            }
+            .Some(own ringNode { value = kept next = ringTaken($next, unit, &out) })
+        }
+    }
+}
+
+fn ringText(node Option<own ringNode>, unit String) String {
+    match node {
+        None: ""
+        Some(held): {
+            if held.value.unit != unit return ringText(held.next, unit)
+            var out = ""
+            var index = 0
+            while index < held.value.segments.Len() {
+                out += held.value.segments.At(index)
+                index += 1
+            }
+            out + held.value.current + held.value.partial
+        }
+    }
+}
+
+fn newRing(unit String) logRing {
+    logRing {
+        unit = text.Copy(unit)
+        segments = bootkit.NoNames()
+        current = ""
+        count = 0
+        partial = ""
+    }
+}
+
+// Adds a finished line to a ring, closing the group of lines it fills and
+// dropping the oldest group when more than `max` lines would be kept.
+fn ringLine(&ring logRing, line String, max i32) void {
+    const held = replace ring.partial with ""
+    ring.current += held + line
+    ring.count += 1
+    if ring.count < ringGroup() return
+    const full = replace ring.current with ""
+    ring.segments.Append($full)
+    ring.count = 0
+    if (ring.segments.Len() - 1) * ringGroup() >= max {
+        ring.segments = ring.segments.WithoutAt(0)
+    }
+}
+
+// How many lines a group holds before a new one is opened.
+fn ringGroup() i32 {
+    200
+}
+
+// Returns the text from its last `limit` lines on. The text ends each full
+// line with a line feed and may end with an unfinished one.
+fn lastLines(content String, limit i32) String {
+    const size = text.ByteLen(content)
+    var lines = 0
+    var index = size
+    if size > 0 && bootkit.ByteAt(content, size - 1) == 10 {
+        index = size - 1
+    }
+    while index > 0 {
+        if bootkit.ByteAt(content, index - 1) == 10 {
+            lines += 1
+            if lines >= limit return bootkit.Slice(content, index, size)
+        }
+        index -= 1
+    }
+    text.Copy(content)
+}
+
+// Keeps the last lines every unit printed.
+struct LogBook {
+    head Option<own ringNode>
+    // Holds how many lines are kept for each unit.
+    Max i32
+
+    // Adds what a unit printed.
+    fn Write(&self, unit String, content String) void {
+        var ring = newRing(unit)
+        const previous = replace self.head with .None
+        const rest = ringTaken($previous, unit, &ring)
+        const size = text.ByteLen(content)
+        var start u64 = 0
+        var index u64 = 0
+        while index < size {
+            if bootkit.ByteAt(content, index) == 10 {
+                ringLine(&ring, bootkit.Slice(content, start, index + 1), self.Max)
+                start = index + 1
+            }
+            index += 1
+        }
+        ring.partial += bootkit.Slice(content, start, size)
+        self.head = .Some(own ringNode { value = ring next = rest })
+    }
+
+    // Returns the last lines of a unit, each ended by a line feed but for
+    // an unfinished last one.
+    fn Tail(self, unit String) String {
+        const content = ringText(self.head, unit)
+        if content != "" && !text.EndsWith(content, "\n") return lastLines(content, self.Max + 1)
+        lastLines(content, self.Max)
+    }
+}
+
+// Creates a book that keeps the given number of lines for each unit.
+fn NewLogBook(lines i32) LogBook {
+    var kept = lines
+    if kept <= 0 {
+        kept = 1000
+    }
+    LogBook { head = .None Max = kept }
+}

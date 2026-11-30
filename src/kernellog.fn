@@ -1,0 +1,239 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.bytes
+import std.format
+import std.fs
+import std.parse
+import std.text
+
+fn byteIndex(data bytes.Bytes, code u64, start u64, size u64) u64 {
+    var index = start
+    while index < size {
+        const found = data.At(index) else {
+            return size
+        }
+        if found == code return index
+        index += 1
+    }
+    size
+}
+
+fn paddedLeft(value i64, width u64) String {
+    var out = format.I64(value)
+    while text.ByteLen(out) < width {
+        out = " " + out
+    }
+    out
+}
+
+// Turns one record of the kernel log into the line kept in the file:
+// priority, seconds since boot, message. A record that is not understood
+// gives nothing.
+fn FormatKernelRecord(record bytes.Bytes) Option<own bytes.Bytes> {
+    const size = record.Len() else {
+        return .None
+    }
+    const semicolon = byteIndex(record, 59, 0, size)
+    if semicolon == size return .None
+    const headBytes = record.Slice(0, semicolon) else {
+        return .None
+    }
+    const head = headBytes.Text() else {
+        return .None
+    }
+    var fields = bootkit.NoNames()
+    var start u64 = 0
+    var index u64 = 0
+    const length = text.ByteLen(head)
+    while index <= length {
+        if index == length || bootkit.ByteAt(head, index) == 44 {
+            fields.Append(bootkit.Slice(head, start, index))
+            start = index + 1
+        }
+        index += 1
+    }
+    if fields.Len() < 3 return .None
+    const priority = parse.I64(fields.At(0)) else {
+        return .None
+    }
+    const microseconds = parse.I64(fields.At(2)) else {
+        return .None
+    }
+    const end = byteIndex(record, 10, semicolon + 1, size)
+    const message = record.Slice(semicolon + 1, end) else {
+        return .None
+    }
+    const opened = bytes.NewBuilder(size + 64) else {
+        return .None
+    }
+    var builder = opened
+    const stamp = "<" + format.I64(priority) + ">[" + paddedLeft(microseconds / 1000000, 5) + "." +
+        digits(microseconds % 1000000, 6) + "] "
+    // The builder has room for the stamp, the message and the line end.
+    discard builder.Write(bytes.FromText(stamp))
+    // As above.
+    discard builder.Write(message)
+    // As above.
+    discard builder.WriteByte(10)
+    const line = builder.Finish() else {
+        return .None
+    }
+    .Some(line)
+}
+
+// Copies the kernel log into a file the session may read, starting a new
+// file when the current one has grown to its limit.
+struct KernelLog {
+    // Names the device to read the records from.
+    Source String
+    // Names the file to keep them in; the one before it gets `.1` added.
+    Path String
+    // Names the group that may read the file; empty gives it to none.
+    Group String
+    // Holds the size at which a new file is started.
+    Limit u64
+    source i32
+    file i32
+    size u64
+    group i64
+
+    fn open(&self) bool {
+        const opened = linux.OpenToAppend(self.Path) else {
+            return false
+        }
+        if self.group >= 0 {
+            // A file that keeps its group is still a log, only less shared.
+            discard linux.ChangeDescriptorOwner(opened, 0, self.group)
+        }
+        // As above.
+        discard linux.ChangeDescriptorMode(opened, 416)
+        const size = linux.DescriptorSize(opened) else {
+            linux.CloseDescriptor(opened)
+            return false
+        }
+        self.file = opened
+        self.size = size
+        true
+    }
+
+    // Closes the device and the file.
+    fn Stop(&self) void {
+        if self.file >= 0 {
+            linux.CloseDescriptor(self.file)
+        }
+        if self.source >= 0 {
+            linux.CloseDescriptor(self.source)
+        }
+        self.file = -1
+        self.source = -1
+    }
+
+    // Opens the device and the file, and returns the descriptor to watch
+    // for records, or a negative number when there is nothing to copy.
+    fn Start(&self, &log BootLog, accounts Accounts) i32 {
+        if !makeDirectories(parentOf(self.Path)) {
+            log.Line("kernel log: mkdir " + parentOf(self.Path) + ": cannot create the directory")
+            return -1
+        }
+        const source = linux.OpenToRead(self.Source) else error {
+            log.Line("kernel log: open " + self.Source + ": " + errnoText(error))
+            return -1
+        }
+        // A device that cannot be read without waiting is not watched.
+        linux.DoNotWait(source) else error {
+            log.Line("kernel log: " + errnoText(error))
+            linux.CloseDescriptor(source)
+            return -1
+        }
+        self.source = source
+        const group = accounts.GroupNamed(self.Group)
+        match group {
+            Some(id): {
+                self.group = id
+            }
+            None: {}
+        }
+        if !self.open() {
+            log.Line("kernel log: open " + self.Path + ": cannot open the file")
+            self.Stop()
+            return -1
+        }
+        source
+    }
+
+    fn keep(&self, &log BootLog, line bytes.Bytes) bool {
+        const length = line.Len() else {
+            return true
+        }
+        if self.size + length > self.Limit {
+            linux.CloseDescriptor(self.file)
+            self.file = -1
+            // A file that cannot be moved aside is simply added to.
+            discard fs.Replace(self.Path, self.Path + ".1")
+            if !self.open() {
+                log.Line("kernel log: open " + self.Path + ": cannot open the file")
+                return false
+            }
+        }
+        // A record that cannot be written is lost; the next one is tried.
+        discard linux.WriteSome(self.file, line)
+        self.size += length
+        true
+    }
+
+    // Copies the records that are waiting. Returns whether the copy goes
+    // on; when it does not, stop watching the descriptor and call `Stop`.
+    fn Ready(&self, &log BootLog) bool {
+        if self.source < 0 return false
+        var reading = true
+        while reading {
+            const read = linux.ReadSome(self.source, 8192)
+            match read {
+                Ok(record): {
+                    const line = FormatKernelRecord(record)
+                    match line {
+                        Some(content): {
+                            if !self.keep(&log, content) return false
+                        }
+                        None: {}
+                    }
+                }
+                Err(error): {
+                    if !linux.NothingYet(error) && !overwritten(error) {
+                        log.Line("kernel log: " + errnoText(error))
+                        return false
+                    }
+                    if linux.NothingYet(error) {
+                        reading = false
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+// Reports whether a read failed only because the kernel wrote over the
+// record before it was read; the next read gives the one after.
+fn overwritten(error linux.Error) bool {
+    match error {
+        Other(code): code == 32 || code == 4
+        _: false
+    }
+}
+
+// Creates the copier of the kernel log with the usual places.
+fn NewKernelLog() KernelLog {
+    KernelLog {
+        Source = "/dev/kmsg"
+        Path = "/run/log/kernel.log"
+        Group = "singularity-session"
+        Limit = 8388608
+        source = -1
+        file = -1
+        size = 0
+        group = -1
+    }
+}

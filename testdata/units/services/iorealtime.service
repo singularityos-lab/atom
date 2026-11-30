@@ -1,0 +1,8 @@
+[Service]
+ExecStart=/bin/true
+IOSchedulingClass=1
+CPUSchedulingPolicy=rr
+Restart=on-abort
+Type=forking
+MemoryMax=1T
+MemoryHigh=2k

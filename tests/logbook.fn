@@ -1,0 +1,51 @@
+package sinty.atom
+
+import std.format
+import std.fs
+
+fn ringPass(limit i32) String {
+    var book = NewLogBook(limit)
+    var out = ""
+    out += ringStep(&book, limit, "a\nb") + ringStep(&book, limit, "c\n") +
+        ringStep(&book, limit, "\n\nd\ne\nf\ng\nh") + ringStep(&book, limit, "") +
+        ringStep(&book, limit, "\n") + ringStep(&book, limit, "tail")
+    var index = 0
+    while index < 2500 {
+        book.Write("big", "line " + format.I32(index) + "\n")
+        const shown = index == 199 || index == 200 || index == 449 || index == 999 ||
+            index == 1000 || index == 1199 || index == 1200
+        if shown {
+            out += "big " + format.I32(limit) + " at " + format.I32(index) + ": " +
+                quote(book.Tail("big")) + "\n"
+        }
+        index += 1
+    }
+    book.Write("big", "part")
+    out + "big " + format.I32(limit) + " end: " + quote(book.Tail("big")) + "\nnone " +
+        format.I32(limit) + ": " + quote(book.Tail("nobody")) + "\n"
+}
+
+fn ringStep(&book LogBook, limit i32, chunk String) String {
+    book.Write("u", chunk)
+    book.Write("other", "x" + chunk)
+    "ring " + format.I32(limit) + " after " + quote(chunk) + ": " + quote(book.Tail("u")) + " | " +
+        quote(book.Tail("other")) + "\n"
+}
+
+fn spanShown(nanoseconds i64) String {
+    "span " + format.I64(nanoseconds) + " " + spanText(nanoseconds) + "\n"
+}
+
+test "the log book keeps the last lines and time spans read as the reference shows them" {
+    const wanted = fs.ReadTextSync("testdata/units/out/logbook.txt", 4194304) else {
+        panic("no reference")
+    }
+    const out = ringPass(5) + ringPass(250) + ringPass(1000) + ringPass(0) + spanShown(0) +
+        spanShown(1) + spanShown(999) + spanShown(1000) + spanShown(1500) + spanShown(999999) +
+        spanShown(1000000) + spanShown(1500000) + spanShown(100000000) + spanShown(999999999) +
+        spanShown(1000000000) + spanShown(1500000000) + spanShown(5000000000) +
+        spanShown(59000000000) + spanShown(60000000000) + spanShown(90000000000) +
+        spanShown(90500000000) + spanShown(3600000000000) + spanShown(7384005000000) +
+        spanShown(90000000000000) + spanShown(-5000000000) + spanShown(1234567890123)
+    expect(out == wanted)
+}

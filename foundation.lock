@@ -1,0 +1,13 @@
+format foundation.lock/v1
+root sinty.atom 1.0.0
+target linux
+foreign c atom-native 1.0.0 path native abi c/v1 sha256:4f2f304c39dd210e1a1e6236bddef4ae71fa867926ce9fe33a87a4f95d410f44
+package bootkit 0.1.0 sha256:e534a46f86b5950cb004fb29113c37d8f5acb617dcab245e60254a95c75cc707 path deps/sinty-initramfs/boot
+package dbus 0.1.0 sha256:d4a588db9b4495b460ee837e5c09aecfd42eab4f453927000b8a888deab86cee registry foundation
+package ed25519 0.1.0 sha256:1f29c752e3a5fdadafdb484b31cf328d93cda8646c91ea13bdde047998cf1f73 registry foundation
+package linux 0.1.8 sha256:5d19da2bf3a97eb3c18c367865666678a991efc77d320d0c5a2dcb4dab284038 registry foundation
+edge bootkit ed25519
+edge bootkit linux
+edge sinty.atom bootkit
+edge sinty.atom dbus
+edge sinty.atom linux

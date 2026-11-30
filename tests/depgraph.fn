@@ -1,0 +1,95 @@
+package sinty.atom
+
+import bootkit
+import std.format
+import std.fs
+
+fn words(value String) bootkit.Names {
+    var out = bootkit.NoNames()
+    appendFields(&out, value)
+    out
+}
+
+fn graphUnit(name String) GraphUnit {
+    GraphUnit {
+        Name = name + ""
+        After = bootkit.NoNames()
+        Before = bootkit.NoNames()
+        Requires = bootkit.NoNames()
+        Requisite = bootkit.NoNames()
+        Wants = bootkit.NoNames()
+        BindsTo = bootkit.NoNames()
+        PartOf = bootkit.NoNames()
+        Conflicts = bootkit.NoNames()
+    }
+}
+
+fn bothPlans(graph Graph, label String, name String) String {
+    "== " + label + "start " + name + "\n" + graph.PlanStart(name).Dump() + "== " + label +
+        "stop " + name + "\n" + graph.PlanStop(name).Dump()
+}
+
+fn syntheticGraph() Graph {
+    var graph = NewGraph()
+    var goal = graphUnit("goal.target")
+    goal.Wants = words("a.service b.service ghost.service")
+    goal.Requires = words("c.service")
+    goal.After = words("a.service b.service c.service")
+    graph.Add(goal)
+    var first = graphUnit("a.service")
+    first.After = words("b.service")
+    first.Conflicts = words("c.service z.service")
+    first.BindsTo = words("d.service")
+    graph.Add(first)
+    var second = graphUnit("b.service")
+    second.After = words("c.service")
+    second.Requisite = words("e.service")
+    graph.Add(second)
+    var third = graphUnit("c.service")
+    third.After = words("a.service")
+    third.Conflicts = words("a.service")
+    third.Before = words("d.service goal.target")
+    graph.Add(third)
+    var fourth = graphUnit("d.service")
+    fourth.After = words("d.service e.service")
+    fourth.Before = words("e.service")
+    graph.Add(fourth)
+    var fifth = graphUnit("e.service")
+    fifth.Wants = words("phantom.service")
+    graph.Add(fifth)
+    var again = graphUnit("a.service")
+    again.After = words("b.service")
+    again.Conflicts = words("c.service")
+    again.BindsTo = words("d.service")
+    again.PartOf = words("goal.target")
+    graph.Add(again)
+    graph
+}
+
+test "start and stop plans match the reference for every unit and for cycles" {
+    const directory = "testdata/units/corpus"
+    const wanted = fs.ReadTextSync("testdata/units/out/plans.txt", 4194304) else {
+        panic("no reference")
+    }
+    const names = bootkit.ChildNames(directory).Sorted()
+    var graph = NewGraph()
+    var index = 0
+    while index < names.Len() {
+        graph.Add(GraphUnitOf(parsed(directory + "/" + names.At(index))))
+        index += 1
+    }
+    var out = ""
+    index = 0
+    while index < names.Len() {
+        out += bothPlans(graph, "", names.At(index))
+        index += 1
+    }
+    out += bothPlans(graph, "", "nowhere.target")
+    const synthetic = syntheticGraph()
+    out += bothPlans(synthetic, "synthetic ", "goal.target") +
+        bothPlans(synthetic, "synthetic ", "a.service") +
+        bothPlans(synthetic, "synthetic ", "e.service") +
+        bothPlans(synthetic, "synthetic ", "missing.target")
+    out += "len " + format.I32(graph.Len()) + " " + format.I32(synthetic.Len()) + "\n"
+    expect(out == wanted)
+}

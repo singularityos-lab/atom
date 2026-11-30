@@ -1,0 +1,203 @@
+package sinty.atom
+
+import bootkit
+import std.env
+import std.format
+import std.fs
+import std.text
+
+// Returns a text with every occurrence of one piece replaced by another.
+fn replaced(value String, from String, to String) String {
+    var out = ""
+    var rest = text.Copy(value)
+    var more = true
+    while more {
+        const found = text.Find(rest, from)
+        match found {
+            None: {
+                more = false
+            }
+            Some(index): {
+                out += bootkit.Slice(rest, 0, index) + to
+                rest = bootkit.Slice(rest, index + text.ByteLen(from), text.ByteLen(rest))
+            }
+        }
+    }
+    out + rest
+}
+
+// What a scenario saw of one unit so far.
+struct seen {
+    unit String
+    state String
+    events bootkit.Names
+    // Holds the detail of the event that was awaited, once it came.
+    detail String
+    stateThen String
+    arrived bool
+}
+
+// Lets the engine work for a while, or until an event of one kind comes
+// for the unit, and records what happens to the unit meanwhile.
+fn pump(&engine Engine, &watch seen, awaited String, milliseconds i64) void {
+    const until = clock() + milliseconds * 1000000
+    watch.arrived = false
+    while clock() < until && !watch.arrived {
+        engine.Step(10)
+        var more = true
+        while more {
+            const event = engine.NextEvent()
+            more = event.Any()
+            if !more || event.Unit != watch.unit continue
+            if event.Kind == "state" {
+                watch.state = text.Copy(event.Detail)
+            }
+            if event.Kind == "failed" {
+                watch.events.Append("failed " + event.Detail)
+            }
+            if event.Kind == "restarted" {
+                watch.events.Append("restarted " + event.Detail)
+            }
+            if event.Kind == awaited && !watch.arrived {
+                watch.arrived = true
+                watch.detail = text.Copy(event.Detail)
+                watch.stateThen = text.Copy(watch.state)
+            }
+        }
+    }
+}
+
+fn withoutSuffix(value String, suffix String) String {
+    if !text.EndsWith(value, suffix) return text.Copy(value)
+    bootkit.Slice(value, 0, text.ByteLen(value) - text.ByteLen(suffix))
+}
+
+fn joined(values bootkit.Names, separator String) String {
+    var out = ""
+    var index = 0
+    while index < values.Len() {
+        if index > 0 {
+            out += separator
+        }
+        out += values.At(index)
+        index += 1
+    }
+    out
+}
+
+// Starts a unit, lets it settle, stops it, and tells what was seen.
+fn scenario(&engine Engine, loader Loader, scratch String, name String) String {
+    const head = "== " + name + "\n"
+    const loaded = loader.Load(name) else {
+        return head + "load error\n"
+    }
+    const settle = loaded.Int("Service", "X-Settle", 200)
+    const configured = ServiceConfigOf(loaded)
+    var config = match configured {
+        Err(reason): {
+            return head + "config: " + reason + "\n"
+        }
+        Ok(found): found
+    }
+    config.RuntimeDir = scratch + "/atom"
+    engine.Add($config)
+    var watch = seen {
+        unit = text.Copy(name)
+        state = "inactive"
+        events = bootkit.NoNames()
+        detail = ""
+        stateThen = ""
+        arrived = false
+    }
+    engine.Start(name)
+    pump(&engine, &watch, "start-done", 30000)
+    var out = head
+    if !watch.arrived {
+        out += "start: NEVER FINISHED\n"
+    } else {
+        if watch.detail == "" {
+            out += "start: ok\n"
+        } else {
+            out += "start: " + replaced(watch.detail, scratch, "%t") + "\n"
+        }
+    }
+    out += "state: " + watch.stateThen + "\n"
+    pump(&engine, &watch, "nothing", settle)
+    out += "settled: state=" + engine.State(name) + " restarts=" +
+        format.I64(engine.RestartCount(name)) + "\n"
+    engine.Stop(name)
+    pump(&engine, &watch, "stop-done", 30000)
+    if !watch.arrived {
+        out += "stop: NEVER FINISHED\n"
+    }
+    out += "stopped: state=" + engine.State(name) + "\n"
+    pump(&engine, &watch, "nothing", 150)
+    out += "events: " + joined(watch.events, "; ") + "\n"
+    var written = ""
+    const log = fs.ReadTextSync(scratch + "/" + withoutSuffix(name, ".service") + ".log", 65536)
+    match log {
+        Ok(content): {
+            written = content
+        }
+        Err(error): {}
+    }
+    out += "log: " + quote(replaced(written, scratch, "%t")) + "\n"
+    out + "out: " + quote(replaced(withoutSuffix(engine.Logs.Tail(name), "\n"), scratch, "%t")) +
+        "\n"
+}
+
+test "services start, fail, restart and stop as the reference runs them" {
+    const wanted = fs.ReadTextSync("testdata/run/out/go.txt", 4194304) else {
+        panic("no reference")
+    }
+    const here = fs.Canonicalize("testdata/run/units") else {
+        panic("no units")
+    }
+    const scratch = fs.CreateTempDirectory(loaderScratch(), "atom-run-") else {
+        panic("cannot create a directory")
+    }
+    expect(bootkit.WritesText(scratch + "/envs.env", "FROMFILE=yes\nB=file\n"))
+    var paths = bootkit.NoNames()
+    paths.Append(text.Copy(here))
+    var identity = NoSpecifiers()
+    identity.RuntimeDir = text.Copy(scratch)
+    const loader = Loader { Paths = paths Identity = identity }
+    const created = NewEngine("")
+    var engine = match created {
+        Err(reason): panic(reason)
+        Ok(found): found
+    }
+    engine.LogsOn = true
+    engine.StopTimeout = 300000000
+    engine.WatchdogGrace = 300000000
+    var names = bootkit.ChildNames(here).Sorted()
+    const only = env.Get("ATOM_RUN_ONLY")
+    match only {
+        Ok(found): match found {
+            Some(value): {
+                names = bootkit.NoNames()
+                appendFields(&names, value)
+            }
+            None: {}
+        }
+        Err(error): {}
+    }
+    var out = ""
+    var index = 0
+    while index < names.Len() {
+        out += scenario(&engine, loader, scratch, names.At(index))
+        index += 1
+    }
+    const keep = env.Get("ATOM_RUN_OUT")
+    match keep {
+        Ok(found): match found {
+            Some(path): {
+                discard bootkit.WritesText(path, out)
+            }
+            None: {}
+        }
+        Err(error): {}
+    }
+    discard fs.RemoveTree(scratch, 4096, 16)
+    expect(out == wanted)
+}

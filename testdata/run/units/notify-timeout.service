@@ -1,0 +1,5 @@
+[Service]
+Type=notify
+TimeoutStartSec=300ms
+ExecStart=/bin/sh -c 'echo run >> %t/%p.log; exec sleep 3'
+X-Settle=300

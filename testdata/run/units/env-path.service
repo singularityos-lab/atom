@@ -1,0 +1,4 @@
+[Service]
+Type=oneshot
+Environment=PATH=/custom/bin:/bin:/usr/bin
+ExecStart=/bin/sh -c 'echo $PATH >> %t/%p.log'

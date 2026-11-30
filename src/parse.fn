@@ -1,0 +1,312 @@
+package sinty.atom
+
+import bootkit
+import std.format
+import std.fs
+import std.parse
+import std.text
+
+// Reads a whole number, with an optional sign.
+fn wholeNumber(value String) Option<i64> {
+    const number = parse.I64(value) else {
+        return .None
+    }
+    .Some(number)
+}
+
+// Quotes a text for a message: double quotes, with quotes, backslashes and
+// control characters escaped.
+fn quote(value String) String {
+    var out = "\""
+    var start u64 = 0
+    var index u64 = 0
+    const size = text.ByteLen(value)
+    const digits = "0123456789abcdef"
+    while index < size {
+        const code = bootkit.ByteAt(value, index)
+        var escape = ""
+        if code == 34 {
+            escape = "\\\""
+        }
+        if code == 92 {
+            escape = "\\\\"
+        }
+        if code == 10 {
+            escape = "\\n"
+        }
+        if code == 13 {
+            escape = "\\r"
+        }
+        if code == 9 {
+            escape = "\\t"
+        }
+        if escape == "" && (code < 32 || code == 127) {
+            escape = "\\x" + bootkit.Slice(digits, code >> 4, (code >> 4) + 1) +
+                bootkit.Slice(digits, code & 15, (code & 15) + 1)
+        }
+        if escape != "" {
+            out += bootkit.Slice(value, start, index) + escape
+            start = index + 1
+        }
+        index += 1
+    }
+    out + bootkit.Slice(value, start, size) + "\""
+}
+
+// Drops trailing blanks of the given kinds from a line.
+fn trimRight(value String, carriage bool) String {
+    var end = text.ByteLen(value)
+    while end > 0 {
+        const code = bootkit.ByteAt(value, end - 1)
+        const blank = code == 32 || code == 9
+        if (carriage && code != 13) || (!carriage && !blank) return bootkit.Slice(value, 0, end)
+        end -= 1
+    }
+    ""
+}
+
+fn endsWithBackslash(value String) bool {
+    const size = text.ByteLen(value)
+    size > 0 && bootkit.ByteAt(value, size - 1) == 92
+}
+
+fn withoutLast(value String) String {
+    bootkit.Slice(value, 0, text.ByteLen(value) - 1)
+}
+
+// What a parse remembers between lines: the open section, and a value
+// that continues on the next line.
+struct parseState {
+    section String
+    hasSection bool
+    continuing bool
+    key String
+    buffer String
+}
+
+// Reads one line of a unit file into the unit.
+fn parseLine(&unit UnitFile, &state parseState, read String, number i64) void {
+    const line = trimRight(read, true)
+    if state.continuing {
+        const segment = trimRight(line, false)
+        if endsWithBackslash(segment) {
+            state.buffer += withoutLast(segment) + " "
+            return
+        }
+        state.buffer += line
+        unit.add(state.section, state.key, bootkit.Trim(state.buffer))
+        state.continuing = false
+        state.buffer = ""
+        return
+    }
+    const content = bootkit.Trim(line)
+    if content == "" || text.StartsWith(content, "#") || text.StartsWith(content, ";") return
+    const where = "line " + format.I64(number) + ": "
+    if text.StartsWith(content, "[") {
+        const size = text.ByteLen(content)
+        if bootkit.ByteAt(content, size - 1) == 93 {
+            state.section = bootkit.Slice(content, 1, size - 1)
+            state.hasSection = true
+            unit.openSection(state.section)
+        } else {
+            unit.warn(where + "malformed section header " + quote(content))
+        }
+        return
+    }
+    const equals = firstIndex(content, 61)
+    if equals < 0 {
+        unit.warn(where + "not a key=value line: " + quote(content))
+        return
+    }
+    if !state.hasSection {
+        unit.warn(where + "assignment before any section: " + quote(content))
+        return
+    }
+    const at = u64.From(equals) else {
+        return
+    }
+    const key = bootkit.Trim(bootkit.Slice(content, 0, at))
+    const value = bootkit.Trim(bootkit.Slice(content, at + 1, text.ByteLen(content)))
+    if endsWithBackslash(value) {
+        state.key = key
+        state.buffer = withoutLast(value) + " "
+        state.continuing = true
+        return
+    }
+    unit.add(state.section, key, value)
+}
+
+// Reads the text of a unit file. A line that cannot be understood becomes a
+// warning and the rest is still read.
+fn ParseUnit(name String, content String) UnitFile {
+    var unit = NewUnitFile(name)
+    var state = parseState {
+        section = ""
+        hasSection = false
+        continuing = false
+        key = ""
+        buffer = ""
+    }
+    const size = text.ByteLen(content)
+    var start u64 = 0
+    var index u64 = 0
+    var number i64 = 0
+    while index <= size {
+        if index == size || bootkit.ByteAt(content, index) == 10 {
+            if index < size || index > start {
+                number += 1
+                parseLine(&unit, &state, bootkit.Slice(content, start, index), number)
+            }
+            start = index + 1
+        }
+        index += 1
+    }
+    if state.continuing && state.hasSection {
+        unit.add(state.section, state.key, bootkit.Trim(state.buffer))
+    }
+    unit
+}
+
+// Returns the last component of a path.
+fn baseName(path String) String {
+    const slash = lastIndex(path, 47)
+    if slash < 0 return text.Copy(path)
+    const at = u64.From(slash) else {
+        return text.Copy(path)
+    }
+    bootkit.Slice(path, at + 1, text.ByteLen(path))
+}
+
+// Reads a unit file from a path, named after the file.
+fn ParseUnitFile(path String) Option<UnitFile> {
+    const content = fs.ReadTextSync(path, 4194304) else {
+        return .None
+    }
+    var unit = ParseUnit(baseName(path), content)
+    unit.Path = text.Copy(path)
+    .Some(unit)
+}
+
+// The length in nanoseconds of a unit of time, or nothing for a suffix
+// that names none.
+fn spanUnit(suffix String) Option<i64> {
+    if suffix == "us" return .Some(1000)
+    if suffix == "ms" return .Some(1000000)
+    if suffix == "sec" || suffix == "s" return .Some(1000000000)
+    if suffix == "min" || suffix == "m" return .Some(60000000000)
+    if suffix == "h" return .Some(3600000000000)
+    if suffix == "d" return .Some(86400000000000)
+    if suffix == "w" return .Some(604800000000000)
+    .None
+}
+
+fn digitByte(code u64) bool {
+    code >= 48 && code <= 57
+}
+
+// Multiplies a decimal number such as `1.5` by a unit, without rounding
+// through floating point. Returns nothing for a text that is not a number.
+fn scaled(number String, unit i64) Option<i64> {
+    var whole i64 = 0
+    var fraction i64 = 0
+    var divisor i64 = 1
+    var seenDot = false
+    var digits = 0
+    var index u64 = 0
+    while index < text.ByteLen(number) {
+        const code = bootkit.ByteAt(number, index)
+        index += 1
+        if code == 46 {
+            if seenDot return .None
+            seenDot = true
+            continue
+        }
+        if !digitByte(code) return .None
+        digits += 1
+        const value = i64.From(code - 48) else {
+            return .None
+        }
+        if !seenDot {
+            whole = whole * 10 + value
+        }
+        if seenDot && divisor < 1000000000 {
+            fraction = fraction * 10 + value
+            divisor = divisor * 10
+        }
+    }
+    if digits == 0 return .None
+    .Some(whole * unit + fraction * unit / divisor)
+}
+
+// Reads a time span such as `90`, `1.5s`, `2min 30s` or `infinity`, and
+// returns its length in nanoseconds; `infinity` is zero. A bare number
+// counts seconds.
+fn ParseTimeSpan(value String) Option<i64> {
+    const span = bootkit.Trim(value)
+    if span == "" return .None
+    if lowerASCII(span) == "infinity" return .Some(0)
+    const bare = scaled(span, 1000000000)
+    match bare {
+        Some(found): {
+            return .Some(found)
+        }
+        None: {}
+    }
+    var total i64 = 0
+    var found = false
+    var index u64 = 0
+    const size = text.ByteLen(span)
+    while index < size {
+        while index < size && blankSpanByte(bootkit.ByteAt(span, index)) {
+            index += 1
+        }
+        if index >= size {
+            return finishSpan(total, found)
+        }
+        const start = index
+        while index < size && numberByte(bootkit.ByteAt(span, index)) {
+            index += 1
+        }
+        if start == index return .None
+        const number = bootkit.Slice(span, start, index)
+        const unitStart = index
+        while index < size && !spanBreak(bootkit.ByteAt(span, index)) {
+            index += 1
+        }
+        const unit = spanUnit(lowerASCII(bootkit.Slice(span, unitStart, index)))
+        const length = match unit {
+            None: {
+                return .None
+            }
+            Some(nanoseconds): nanoseconds
+        }
+        const part = scaled(number, length)
+        match part {
+            None: {
+                return .None
+            }
+            Some(nanoseconds): {
+                total += nanoseconds
+                found = true
+            }
+        }
+    }
+    finishSpan(total, found)
+}
+
+fn blankSpanByte(code u64) bool {
+    code == 32 || code == 9
+}
+
+fn numberByte(code u64) bool {
+    digitByte(code) || code == 46
+}
+
+fn spanBreak(code u64) bool {
+    digitByte(code) || code == 32 || code == 9
+}
+
+fn finishSpan(total i64, found bool) Option<i64> {
+    if !found return .None
+    .Some(total)
+}

@@ -1,0 +1,219 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.format
+import std.text
+
+fn runUsage() String {
+    "Usage of run:\n" +
+        "  -check\n    \tparse every unit file in the dirs, report warnings, start nothing\n" +
+        "  -dry-run\n" +
+        "    \tsimulate service start (no real exec); validates ordering/readiness safely\n" +
+        "  -plan-only\n    \tcompute and print the transaction without starting anything\n" +
+        "  -stay\n    \tblock after the target is reached\n" +
+        "  -target string\n    \ttarget to start (default \"multi-user.target\")\n" +
+        "  -unit-dir string\n    \tcomma-separated unit dirs, in descending precedence\n" +
+        "  -with-default-paths\n    \talso search the default atom/systemd paths\n"
+}
+
+// Writes a list the way the plan always was printed: between brackets,
+// with spaces.
+fn bracketed(names bootkit.Names) String {
+    "[" + joinNames(names) + "]"
+}
+
+fn unitSuffix(name String) bool {
+    const dot = lastIndex(name, 46)
+    if dot < 0 return false
+    const at = u64.From(dot) else {
+        return false
+    }
+    oneOf(
+        bootkit.Slice(name, at + 1, text.ByteLen(name)),
+        "service target socket timer path mount slice scope automount swap"
+    )
+}
+
+// Reports whether a path leads to a file, through any links.
+fn reachable(path String) bool {
+    const status = linux.Status(path)
+    match status {
+        Ok(found): true
+        Err(error): false
+    }
+}
+
+// Parses every unit file of the directories and prints what is wrong
+// with them. Returns 1 when anything is.
+fn checkUnits(directories bootkit.Names) i32 {
+    var parsed = 0
+    var warned = 0
+    var place = 0
+    while place < directories.Len() {
+        const directory = directories.At(place)
+        place += 1
+        const entries = bootkit.ChildNames(directory).Sorted()
+        var index = 0
+        while index < entries.Len() {
+            const name = entries.At(index)
+            index += 1
+            const full = directory + "/" + name
+            if isDirectoryEntry(full) || !unitSuffix(name) continue
+            if !reachable(full) {
+                say("dangling symlink (skipped): " + name + "\n")
+                continue
+            }
+            const read = ParseUnitFile(full)
+            match read {
+                None: {
+                    say("HARD ERROR " + name + ": cannot read the file\n")
+                    warned += 1
+                }
+                Some(file): {
+                    parsed += 1
+                    if file.Warnings.Len() > 0 {
+                        warned += 1
+                        say("WARN " + name + ":\n")
+                        var line = 0
+                        while line < file.Warnings.Len() {
+                            say("    " + file.Warnings.At(line) + "\n")
+                            line += 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    say(
+        "checked " + format.I32(parsed) + " unit files, " + format.I32(warned) +
+        " with warnings/errors\n"
+    )
+    if warned > 0 return 1
+    0
+}
+
+// Lists the unit directories a command line asks for: the ones it names
+// between commas, then the usual ones when it asks for them or names none.
+fn runPaths(flags flagSet) bootkit.Names {
+    var paths = bootkit.NoNames()
+    const listed = flags.Get("unit-dir", "")
+    const size = text.ByteLen(listed)
+    var start u64 = 0
+    var index u64 = 0
+    while index <= size {
+        if index == size || bootkit.ByteAt(listed, index) == 44 {
+            const path = bootkit.Trim(bootkit.Slice(listed, start, index))
+            if path != "" {
+                paths.Append($path)
+            }
+            start = index + 1
+        }
+        index += 1
+    }
+    if flags.On("with-default-paths") || paths.Len() == 0 {
+        appendAll(&paths, DefaultSearchPath())
+    }
+    paths
+}
+
+fn printPlan(target String, plan Plan) void {
+    say(
+        "target " + target + ": " + format.I32(plan.Units.Len()) + " units, " +
+        format.I32(plan.Layers.Len()) + " layers\n"
+    )
+    if plan.Missing.Len() > 0 {
+        say("missing requirements: " + bracketed(plan.Missing) + "\n")
+    }
+    if plan.BrokenEdges.Len() > 0 {
+        say("ordering cycles broken: " + bracketed(plan.BrokenEdges) + "\n")
+    }
+    var layer = 0
+    while layer < plan.Layers.Len() {
+        say("  layer " + format.I32(layer) + ": [" + plan.Layers.At(layer) + "]\n")
+        layer += 1
+    }
+}
+
+// Lets the manager work until the request with a tag is over, and returns
+// the problem it ended with. An empty tag never ends.
+fn untilFinished(&manager Manager, tag String) String {
+    while true {
+        manager.Step(-1)
+        var more = true
+        while more {
+            const event = manager.NextEvent()
+            more = event.Any()
+            if more && tag != "" && event.Kind == "finished" && event.Unit == tag {
+                return text.Copy(event.Detail)
+            }
+        }
+    }
+    ""
+}
+
+fn printStates(manager Manager, units bootkit.Names) void {
+    const names = units.Sorted()
+    say("state:\n")
+    var row = 0
+    while row < names.Len() {
+        say("  " + paddedRight(names.At(row), 40) + " " + manager.State(names.At(row)) + "\n")
+        row += 1
+    }
+}
+
+fn simulateStarts(&manager Manager) void {
+    var unit = 0
+    while unit < manager.UnitCount() {
+        manager.Engine.SetDryRun(manager.UnitAt(unit).Name, true)
+        unit += 1
+    }
+    say("(dry-run: simulating starts, no process is executed)\n")
+}
+
+// Starts a target from unit directories without being the init: to try
+// a set of units, to print its plan or to check its files.
+fn RunMain(arguments bootkit.Names) i32 {
+    const flags = readFlags(
+        arguments,
+        "unit-dir target",
+        "stay with-default-paths plan-only check dry-run",
+        ""
+    )
+    if refused(flags, runUsage()) return 2
+    const target = flags.Get("target", "multi-user.target")
+    const paths = runPaths(flags)
+    if flags.On("check") return checkUnits(paths)
+    const created = NewEngine("") else reason {
+        complain("build: " + reason + "\n")
+        return 1
+    }
+    var engine = created
+    var loader = NewLoader()
+    loader.Paths = bootkit.CopyNames(paths)
+    engine.Units = loader
+    engine.HasUnits = true
+    var second = NewLoader()
+    second.Paths = bootkit.CopyNames(paths)
+    var manager = NewManager($engine, $second)
+    manager.Build(target)
+    const plan = manager.Plan(target)
+    printPlan(target, plan)
+    if flags.On("plan-only") return 0
+    if flags.On("dry-run") {
+        simulateStarts(&manager)
+    }
+    say("starting " + target + " ...\n")
+    manager.StartTarget("run", target)
+    const problem = untilFinished(&manager, "run")
+    printStates(manager, plan.Units)
+    if problem != "" {
+        complain("start error: " + problem + "\n")
+        return 1
+    }
+    if flags.On("stay") {
+        say("target reached; staying up (Ctrl-C to exit)\n")
+        discard untilFinished(&manager, "")
+    }
+    0
+}

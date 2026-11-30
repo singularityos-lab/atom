@@ -1,0 +1,147 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.bytes
+import std.format
+import std.parse
+import std.text
+
+// Returns the seconds the hardware watchdog is given, from
+// `sinit.watchdog=` on the kernel command line; zero turns it off.
+fn WatchdogTimeout(line String) i64 {
+    var words = bootkit.NoNames()
+    appendFields(&words, line)
+    var index = 0
+    while index < words.Len() {
+        const word = words.At(index)
+        index += 1
+        if !text.StartsWith(word, "sinit.watchdog=") continue
+        const value = parse.I64(bootkit.Slice(word, 15, text.ByteLen(word))) else {
+            return 60
+        }
+        if value < 0 || value > 2147483647 return 60
+        return value
+    }
+    60
+}
+
+fn littleNumber(data bytes.Bytes) i64 {
+    var value u64 = 0
+    var index u64 = 0
+    while index < 4 {
+        const part = data.At(index) else {
+            return 0
+        }
+        value = value | (part << (index * 8))
+        index += 1
+    }
+    const number = i64.From(value) else {
+        return 0
+    }
+    if number >= 2147483648 return number - 4294967296
+    number
+}
+
+fn littleBytes(value i64) Result<own bytes.Bytes, bytes.Error> {
+    const opened = bytes.NewBuilder(4) else error {
+        return .Err(error)
+    }
+    var builder = opened
+    const number = u64.From(value) else {
+        return builder.Finish()
+    }
+    var index u64 = 0
+    while index < 4 {
+        // A builder with room for four bytes takes each of them.
+        discard builder.WriteByte((number >> (index * 8)) & 255)
+        index += 1
+    }
+    builder.Finish()
+}
+
+// Keeps the hardware watchdog of the machine fed, so that a machine whose
+// init stops running restarts by itself.
+struct Watchdog {
+    // Names the watchdog device.
+    Device String
+    // Holds the seconds asked for.
+    Seconds i64
+    device Option<own linux.File>
+    interval i64
+
+    fn arm(&self, &log BootLog, file linux.File) void {
+        var seconds = self.Seconds
+        const wanted = littleBytes(seconds)
+        match wanted {
+            Ok(payload): {
+                const set = file.Control(3221509894, payload, 4)
+                match set {
+                    Ok(reply): {}
+                    Err(error): {
+                        log.Line(
+                            "watchdog: set timeout " + format.I64(seconds) + "s: " +
+                            errnoText(error)
+                        )
+                    }
+                }
+            }
+            Err(error): {}
+        }
+        const got = file.Control(2147768071, bytes.FromText(""), 4)
+        match got {
+            Ok(reply): {
+                const actual = littleNumber(reply)
+                if actual > 0 {
+                    seconds = actual
+                }
+            }
+            Err(error): {
+                log.Line("watchdog: get timeout: " + errnoText(error))
+                seconds = 4
+            }
+        }
+        log.Line("hardware watchdog armed, timeout " + format.I64(seconds) + "s")
+        self.interval = seconds * 1000000000 / 4
+        if self.interval < 1000000000 {
+            self.interval = 1000000000
+        }
+    }
+
+    // Feeds the watchdog, opening the device first when it was not there
+    // yet, and returns the nanoseconds to wait before the next call.
+    fn Tick(&self, &log BootLog) i64 {
+        const held = replace self.device with .None
+        match held {
+            Some(file): {
+                feed(file)
+                self.device = .Some(file)
+                return self.interval
+            }
+            None: {}
+        }
+        const opened = linux.Open(self.Device, .ReadWrite) else {
+            return 30000000000
+        }
+        self.arm(&log, opened)
+        feed(opened)
+        self.device = .Some(opened)
+        self.interval
+    }
+}
+
+fn feed(file linux.File) void {
+    const fed = file.Control(2147768069, bytes.FromText(""), 4)
+    match fed {
+        Ok(reply): {}
+        Err(error): {
+            // A device that takes neither request cannot be fed at all.
+            discard linux.WriteSome(file.Descriptor(), bytes.FromText("\0"))
+        }
+    }
+}
+
+// Creates the keeper of the usual watchdog device.
+fn NewWatchdog(seconds i64) Watchdog {
+    Watchdog { Device = "/dev/watchdog0" Seconds = seconds device = .None interval = 0 }
+}

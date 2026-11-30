@@ -1,0 +1,11 @@
+F cg/io.cost.qos|
+F cg/system.slice/a.service/cgroup.events|populated 1\nfrozen 0\n
+F cg/system.slice/b.service/cgroup.events|frozen 0\npopulated 0\n
+F cg/system.slice/c.service/cgroup.events|frozen 0\n
+F block/sda/dev|8:0\n
+F block/nvme0n1/dev|259:0\n
+F block/loop0/dev|7:0\n
+F block/zram0/dev|252:0\n
+F block/dm-0/dev|253:0\n
+F block/nodev/other|x
+F block/vda/dev|  254:0  \n

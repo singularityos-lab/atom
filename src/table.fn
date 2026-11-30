@@ -1,0 +1,124 @@
+package sinty.atom
+
+import bootkit
+import std.bytes
+import std.format
+import std.text
+import std.time
+
+// A small table from a key to a value, both text.
+struct table {
+    keys bootkit.Names
+    values bootkit.Names
+
+    fn has(self, key String) bool {
+        self.keys.Contains(key)
+    }
+
+    fn get(self, key String) String {
+        const index = self.keys.Find(key)
+        if index < 0 return ""
+        self.values.At(index)
+    }
+
+    fn forget(&self, key String) void {
+        const index = self.keys.Find(key)
+        if index < 0 return
+        self.keys = self.keys.WithoutAt(index)
+        self.values = self.values.WithoutAt(index)
+    }
+
+    fn set(&self, key String, value String) void {
+        self.forget(key)
+        self.keys.Append(text.Copy(key))
+        self.values.Append(text.Copy(value))
+    }
+
+    fn size(self) i32 {
+        self.keys.Len()
+    }
+}
+
+fn noTable() table {
+    table { keys = bootkit.NoNames() values = bootkit.NoNames() }
+}
+
+// Returns the time on a clock that only moves forward, in nanoseconds.
+fn clock() i64 {
+    const now = i64.From(time.MonotonicNow().Nanoseconds()) else {
+        return 0
+    }
+    now
+}
+
+fn digits(value i64, width u64) String {
+    var out = format.I64(value)
+    while text.ByteLen(out) < width {
+        out = "0" + out
+    }
+    out
+}
+
+// Drops the zeros a fraction ends with, and the point of an empty one.
+fn trimmedFraction(whole i64, fraction i64, width u64) String {
+    if fraction == 0 return format.I64(whole)
+    var part = digits(fraction, width)
+    while text.EndsWith(part, "0") {
+        part = bootkit.Slice(part, 0, text.ByteLen(part) - 1)
+    }
+    format.I64(whole) + "." + part
+}
+
+// Writes a length of time the way logs show it: `1m30s`, `1.5s`, `100ms`.
+fn spanText(nanoseconds i64) String {
+    if nanoseconds == 0 return "0s"
+    if nanoseconds < 0 return "-" + spanText(-nanoseconds)
+    if nanoseconds < 1000 return format.I64(nanoseconds) + "ns"
+    if nanoseconds < 1000000 {
+        return trimmedFraction(nanoseconds / 1000, nanoseconds % 1000, 3) + "µs"
+    }
+    if nanoseconds < 1000000000 {
+        return trimmedFraction(nanoseconds / 1000000, nanoseconds % 1000000, 6) + "ms"
+    }
+    const seconds = nanoseconds / 1000000000
+    const tail = trimmedFraction(seconds % 60, nanoseconds % 1000000000, 9) + "s"
+    if seconds < 60 return tail
+    const minutes = seconds / 60
+    if minutes < 60 return format.I64(minutes) + "m" + tail
+    format.I64(minutes / 60) + "h" + format.I64(minutes % 60) + "m" + tail
+}
+
+// Turns bytes into text. A byte sequence that is not UTF-8 is kept as far
+// as its plain characters go, with `?` for the rest.
+fn lossyText(data bytes.Bytes) String {
+    const valid = data.Text()
+    match valid {
+        Ok(content): {
+            return content
+        }
+        Err(error): {}
+    }
+    const size = data.Len() else {
+        return ""
+    }
+    var out = ""
+    var index u64 = 0
+    while index < size {
+        const code = data.At(index) else {
+            return out
+        }
+        if code < 128 && code != 0 {
+            const piece = data.Slice(index, index + 1) else {
+                return out
+            }
+            const letter = piece.Text() else {
+                return out
+            }
+            out += letter
+        } else {
+            out += "?"
+        }
+        index += 1
+    }
+    out
+}

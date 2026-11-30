@@ -1,0 +1,4 @@
+[Service]
+Type=oneshot
+EnvironmentFile=%t/missing.env
+ExecStart=/bin/true

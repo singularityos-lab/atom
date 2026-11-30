@@ -8,21 +8,35 @@ The binary is `sinit`. Invoked as `atomctl` (a symlink to the same binary) it is
 
 ## Requirements
 
-- Go 1.26 or newer
 - Linux
+- The [Foundation](https://lang.foundation) SDK 1.0.0 and Foundation Build
+- zlib development files
+
+The boot library comes as a submodule:
+
+```bash
+git submodule update --init
+```
 
 ## Build
 
 ```bash
-go build ./...
-go test ./...
+make
+make test
+make static
 ```
 
-`sinit` is a single multicall binary; `atomctl` is a symlink to it:
+`make` builds `sinit`; `make static` builds the static binary that runs as process 1. `sinit` is a single multicall binary; `atomctl` is a symlink to it:
 
 ```bash
-go build -o sinit ./cmd/sinit
 ln -s sinit atomctl
+```
+
+The Go sources under `cmd/` and `internal/` build the same program for FreeBSD, and `atom-probe`:
+
+```bash
+go build ./...
+go test ./...
 ```
 
 ## atom-probe

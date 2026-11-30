@@ -1,0 +1,135 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.bytes
+import std.io
+import std.text
+
+// Where the lines of the boot go: a file that can be followed, the kernel
+// log for the on-screen overlay, and the console unless `quiet` is set.
+struct BootLog {
+    // Names the file that keeps every line; empty keeps none.
+    Path String
+    // Names the kernel log device; empty leaves it alone.
+    KernelPath String
+    // Tells to keep the console clean.
+    Quiet bool
+    file i32
+    kernel i32
+    early bootkit.Names
+
+    fn writeSinks(self, line String) void {
+        const data = bytes.FromText(line + "\n")
+        if self.file >= 0 {
+            discard linux.WriteSome(self.file, data)
+        }
+        if self.kernel >= 0 {
+            discard linux.WriteSome(self.kernel, data)
+        }
+    }
+
+    // Opens the file and the kernel log, and writes the lines logged
+    // before they could be opened.
+    fn Open(&self) void {
+        if self.Path != "" {
+            discard makeDirectories(parentOf(self.Path))
+            const opened = linux.OpenToAppend(self.Path)
+            match opened {
+                Ok(descriptor): {
+                    self.file = descriptor
+                }
+                Err(error): {}
+            }
+        }
+        if self.KernelPath != "" {
+            const opened = linux.OpenToWrite(self.KernelPath)
+            match opened {
+                Ok(descriptor): {
+                    self.kernel = descriptor
+                }
+                Err(error): {}
+            }
+        }
+        var index = 0
+        while index < self.early.Len() {
+            self.writeSinks(self.early.At(index))
+            index += 1
+        }
+        self.early = bootkit.NoNames()
+    }
+
+    // Records one line of the boot.
+    fn Line(&self, message String) void {
+        const line = "atom[1]: " + message
+        if self.file < 0 && self.kernel < 0 {
+            self.early.Append(text.Copy(line))
+        } else {
+            self.writeSinks(line)
+        }
+        if !self.Quiet {
+            discard io.WriteStdoutText(line + "\n")
+        }
+    }
+}
+
+// Creates a log that goes to the usual places.
+fn NewBootLog() BootLog {
+    BootLog {
+        Path = "/run/atom/boot.log"
+        KernelPath = "/dev/kmsg"
+        Quiet = false
+        file = -1
+        kernel = -1
+        early = bootkit.NoNames()
+    }
+}
+
+// Reports whether the kernel command line holds exactly this word.
+fn commandLineHas(line String, word String) bool {
+    var words = bootkit.NoNames()
+    appendFields(&words, line)
+    words.Contains(word)
+}
+
+// Returns the unit the kernel command line asks to boot into, or nothing.
+fn commandLineUnit(line String) String {
+    var words = bootkit.NoNames()
+    appendFields(&words, line)
+    var index = 0
+    while index < words.Len() {
+        const word = words.At(index)
+        index += 1
+        if text.StartsWith(word, "sinit.unit=") return bootkit.Slice(word, 11, text.ByteLen(word))
+        if text.StartsWith(word, "atom.unit=") return bootkit.Slice(word, 10, text.ByteLen(word))
+        if text.StartsWith(word, "systemd.unit=") return bootkit.Slice(word, 13, text.ByteLen(word))
+    }
+    ""
+}
+
+// Picks the boot target: one asked for by name wins, then the kernel
+// command line, then `default.target`.
+fn ResolveTarget(asked String, line String) String {
+    if asked != "" && asked != "default.target" return text.Copy(asked)
+    const named = commandLineUnit(line)
+    if named != "" return named
+    "default.target"
+}
+
+// Splits a text into its lines, without the line ends.
+fn textLines(content String) bootkit.Names {
+    var lines = bootkit.NoNames()
+    const size = text.ByteLen(content)
+    var start u64 = 0
+    var index u64 = 0
+    while index <= size {
+        if index == size || bootkit.ByteAt(content, index) == 10 {
+            if index > start || index < size {
+                lines.Append(bootkit.Slice(content, start, index))
+            }
+            start = index + 1
+        }
+        index += 1
+    }
+    lines
+}

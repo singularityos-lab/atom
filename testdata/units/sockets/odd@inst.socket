@@ -1,0 +1,5 @@
+[Socket]
+ListenStream=  /run/odd.sock  
+SocketMode=99
+Accept=maybe
+MaxConnections=-3

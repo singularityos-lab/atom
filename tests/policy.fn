@@ -1,0 +1,248 @@
+package sinty.atom
+
+import bootkit
+import linux
+import std.format
+import std.fs
+import std.text
+
+fn restartLine(mode String, exit ExitInfo) String {
+    "restart " + mode + " code=" + format.I32(exit.Code) + " signaled=" +
+        format.Bool(exit.Signaled) + " signal=" + format.I32(exit.Signal) + " watchdog=" +
+        format.Bool(exit.Watchdog) + " clean=" + format.Bool(exit.Clean()) + " -> " +
+        format.Bool(ShouldRestart(RestartMode(mode), exit)) + "\n"
+}
+
+fn exitOf(code i32, signal i32, watchdog bool) ExitInfo {
+    ExitInfo { Code = code Signaled = signal != 0 Signal = signal Watchdog = watchdog }
+}
+
+fn restartLines(mode String) String {
+    restartLine(mode, exitOf(0, 0, false)) + restartLine(mode, exitOf(1, 0, false)) +
+        restartLine(mode, exitOf(255, 0, false)) + restartLine(mode, exitOf(0, 6, false)) +
+        restartLine(mode, exitOf(0, 9, false)) + restartLine(mode, exitOf(0, 15, false)) +
+        restartLine(mode, exitOf(0, 0, true)) + restartLine(mode, exitOf(0, 6, true)) +
+        restartLine(mode, exitOf(3, 0, true))
+}
+
+fn environmentLine(first String, second String, third String) String {
+    var specs = bootkit.NoNames()
+    if first != "" {
+        specs.Append(text.Copy(first))
+    }
+    if second != "" {
+        specs.Append(text.Copy(second))
+    }
+    if third != "" {
+        specs.Append(text.Copy(third))
+    }
+    const read = ReadEnvironmentFiles(specs)
+    match read {
+        Err(reason): "env error " + reason + "\n"
+        Ok(settings): "env " + quotedList(settings) + "\n"
+    }
+}
+
+// Drops every occurrence of a prefix such as a temporary directory.
+fn without(value String, prefix String) String {
+    var out = ""
+    var rest = text.Copy(value)
+    var more = true
+    while more {
+        const found = text.Find(rest, prefix)
+        match found {
+            None: {
+                more = false
+            }
+            Some(index): {
+                out += bootkit.Slice(rest, 0, index)
+                rest = bootkit.Slice(rest, index + text.ByteLen(prefix), text.ByteLen(rest))
+            }
+        }
+    }
+    out + rest
+}
+
+test "the restart table and environment files match the reference" {
+    const wanted = fs.ReadTextSync("testdata/units/out/policy.txt", 65536) else {
+        panic("no reference")
+    }
+    const here = fs.Canonicalize("testdata/units") else {
+        panic("no test data")
+    }
+    const env = here + "/env/"
+    var out = restartLines("no") + restartLines("on-success") + restartLines("on-failure") +
+        restartLines("on-abnormal") + restartLines("on-abort") + restartLines("on-watchdog") +
+        restartLines("always") + restartLines("bogus")
+    out += environmentLine(env + "a.env", "", "") +
+        environmentLine(env + "a.env " + env + "b.env", "", "") +
+        environmentLine(env + "b.env", "-" + env + "missing.env", env + "a.env") +
+        environmentLine(env + "missing.env", "", "") +
+        environmentLine("-" + env + "missing.env", "", "") + environmentLine("", "", "") +
+        environmentLine("  ", "", "")
+    expect(without(out, here) == wanted)
+}
+
+fn notifyLine(content String) String {
+    const message = ParseNotify(content)
+    "notify ready=" + format.Bool(message.Ready) + " reloading=" + format.Bool(message.Reloading) +
+        " stopping=" + format.Bool(message.Stopping) + " watchdog=" +
+        format.Bool(message.Watchdog) + " trigger=" + format.Bool(message.WatchdogTrigger) +
+        " barrier=" + format.Bool(message.Barrier) + " fdstore=" + format.Bool(message.FDStore) +
+        " fdname=" + quote(message.FDName) + " status=" + quote(message.Status) + " errno=" +
+        format.I64(message.Errno) + " mainpid=" + format.I64(message.MainPID) + " has=" +
+        format.Bool(message.HasMainPID) + "\n"
+}
+
+test "notify messages are read as the reference reads them" {
+    const wanted = fs.ReadTextSync("testdata/units/out/notify.txt", 65536) else {
+        panic("no reference")
+    }
+    const messages = fs.ReadTextSync("testdata/units/notify.txt", 65536) else {
+        panic("no messages")
+    }
+    var out = ""
+    var rest = messages
+    var more = true
+    while more {
+        const cut = text.Find(rest, "---\n")
+        match cut {
+            None: {
+                out += notifyLine(rest)
+                more = false
+            }
+            Some(index): {
+                out += notifyLine(bootkit.Slice(rest, 0, index))
+                rest = bootkit.Slice(rest, index + 4, text.ByteLen(rest))
+            }
+        }
+    }
+    expect(out == wanted)
+}
+
+fn octal(value u32) String {
+    if value == 0 return "0"
+    var out = ""
+    var rest = value
+    while rest > 0 {
+        out = format.U32(rest % 8) + out
+        rest = rest / 8
+    }
+    out
+}
+
+fn socketsOf(directory String) String {
+    const names = bootkit.ChildNames(directory).Sorted()
+    var out = ""
+    var index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        if !text.EndsWith(name, ".socket") continue
+        const socket = SocketUnitOf(parsed(directory + "/" + name))
+        out += "== " + name + "\nservice=" + socket.Service + " fdname=" + socket.FDName +
+            " mode=" + octal(socket.Mode) + " accept=" + format.Bool(socket.Accept) + " max=" +
+            format.I64(socket.MaxConnections) + "\n"
+        var entry = 0
+        while entry < socket.Kinds.Len() {
+            out += "listen " + socket.Kinds.At(entry) + " " + socket.Networks.At(entry) + " " +
+                socket.Addresses.At(entry) + "\n"
+            entry += 1
+        }
+    }
+    out
+}
+
+test "socket units are read as the reference reads them" {
+    const wanted = fs.ReadTextSync("testdata/units/out/sockets.txt", 65536) else {
+        panic("no reference")
+    }
+    const out = socketsOf("testdata/units/corpus") + socketsOf("testdata/units/sockets")
+    expect(out == wanted)
+}
+
+fn okLine(what String, ok bool) String {
+    what + " ok=" + format.Bool(ok) + "\n"
+}
+
+fn populatedLine(cgroups Cgroups, group String) String {
+    const populated = cgroups.Populated(group)
+    match populated {
+        None: "populated " + group + " false ok=false\n"
+        Some(found): "populated " + group + " " + format.Bool(found) + " ok=true\n"
+    }
+}
+
+// Lists every file below a directory with its content, in path order.
+fn fileLines(root String, relative String) String {
+    const names = bootkit.ChildNames(root + relative).Sorted()
+    var out = ""
+    var index = 0
+    while index < names.Len() {
+        const path = relative + "/" + names.At(index)
+        index += 1
+        const status = linux.LinkStatus(root + path) else {
+            continue
+        }
+        if status.IsDirectory() {
+            out += fileLines(root, path)
+            continue
+        }
+        const content = fs.ReadTextSync(root + path, 65536) else {
+            continue
+        }
+        out += "file " + path + " " + quote(content) + "\n"
+    }
+    out
+}
+
+test "control group files are written as the reference writes them" {
+    const wanted = fs.ReadTextSync("testdata/units/out/cgroups.txt", 65536) else {
+        panic("no reference")
+    }
+    const specification = fs.ReadTextSync("testdata/units/cgroup-tree.txt", 65536) else {
+        panic("no tree")
+    }
+    const root = fs.CreateTempDirectory(loaderScratch(), "atom-cgroups-") else {
+        panic("cannot create a directory")
+    }
+    buildTree(root, specification)
+    const cgroups = Cgroups { Root = root + "/cg" }
+    const target = "user.slice/deep/x.service"
+    var full = noLimits()
+    full.MemoryMax = "536870912"
+    full.MemoryHigh = "max"
+    full.CPUQuotaPercent = 150
+    full.CPUWeight = 200
+    full.TasksMax = "100"
+    full.IOWeight = 50
+    var quota = noLimits()
+    quota.CPUQuotaPercent = 33
+    var one = noLimits()
+    one.MemoryMax = "1"
+    var out = "abs " + without(cgroups.Abs("system.slice/x.service"), root) + " " +
+        without(cgroups.Abs(""), root) + "\n"
+    out += okLine("create", cgroups.Create(target)) +
+        okLine("create-again", cgroups.Create(target)) +
+        okLine("apply-full", cgroups.Apply(target, full)) +
+        okLine("apply-none", cgroups.Apply("user.slice/deep", noLimits())) +
+        okLine("apply-quota", cgroups.Apply("user.slice", quota)) +
+        okLine("apply-missing", cgroups.Apply("nowhere/x", one)) +
+        okLine("controllers", cgroups.EnableControllers("user.slice", "cpu io memory pids")) +
+        okLine("controllers-none", cgroups.EnableControllers("user.slice/deep", "")) +
+        okLine("addproc", cgroups.AddProcess(target, 4242)) + okLine("kill", cgroups.Kill(target))
+    out += populatedLine(cgroups, "system.slice/a.service") +
+        populatedLine(cgroups, "system.slice/b.service") +
+        populatedLine(cgroups, "system.slice/c.service") +
+        populatedLine(cgroups, "system.slice/none.service")
+    out += okLine("remove-busy", cgroups.Remove("user.slice")) +
+        okLine("create-empty", cgroups.Create("gone.slice")) +
+        okLine("remove-empty", cgroups.Remove("gone.slice"))
+    out += "iocost " + quotedList(cgroups.EnableIOCost(root + "/block")) + " ok=true\n"
+    out += fileLines(root, "")
+    fs.RemoveTree(root, 256, 16) else {
+        panic("cannot remove the tree")
+    }
+    expect(out == wanted)
+    expect(NewCgroups().Root == "/sys/fs/cgroup")
+}

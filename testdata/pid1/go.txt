@@ -1,0 +1,106 @@
+flags "": target="default.target" force=false exit=false dir="" nodefaults=false debug=false timeout=0
+flags "-force": target="default.target" force=true exit=false dir="" nodefaults=false debug=false timeout=0
+flags "--force": target="default.target" force=true exit=false dir="" nodefaults=false debug=false timeout=0
+flags "-force=false": target="default.target" force=false exit=false dir="" nodefaults=false debug=false timeout=0
+flags "-force=TRUE": target="default.target" force=true exit=false dir="" nodefaults=false debug=false timeout=0
+flags "-force=maybe": rc=2 stderr="invalid boolean value \"maybe\" for -force: parse error\nUsage of init:\n  -debug\n    \tlog per-unit start/active/failed progress\n  -default-start-timeout duration\n    \toverride the default per-unit start timeout\n  -exit-after-target\n    \tpower off as soon as the target is reached (for CI boot tests)\n  -force\n    \trun the boot sequence even when not PID 1\n  -no-default-paths\n    \tsearch only --unit-dir, not the default unit paths\n  -target string\n    \tboot target (default \"default.target\")\n  -unit-dir string\n    \textra unit dir (highest precedence)\n"
+flags "-target|multi-user.target": target="multi-user.target" force=false exit=false dir="" nodefaults=false debug=false timeout=0
+flags "--target=rescue.target|-debug": target="rescue.target" force=false exit=false dir="" nodefaults=false debug=true timeout=0
+flags "-target": rc=2 stderr="flag needs an argument: -target\nUsage of init:\n  -debug\n    \tlog per-unit start/active/failed progress\n  -default-start-timeout duration\n    \toverride the default per-unit start timeout\n  -exit-after-target\n    \tpower off as soon as the target is reached (for CI boot tests)\n  -force\n    \trun the boot sequence even when not PID 1\n  -no-default-paths\n    \tsearch only --unit-dir, not the default unit paths\n  -target string\n    \tboot target (default \"default.target\")\n  -unit-dir string\n    \textra unit dir (highest precedence)\n"
+flags "-unit-dir=/x|-no-default-paths|-exit-after-target": target="default.target" force=false exit=true dir="/x" nodefaults=true debug=false timeout=0
+flags "-default-start-timeout|90s": target="default.target" force=false exit=false dir="" nodefaults=false debug=false timeout=90000000000
+flags "-default-start-timeout=1m30s": target="default.target" force=false exit=false dir="" nodefaults=false debug=false timeout=90000000000
+flags "-default-start-timeout=1.5h": target="default.target" force=false exit=false dir="" nodefaults=false debug=false timeout=5400000000000
+flags "-default-start-timeout=250ms": target="default.target" force=false exit=false dir="" nodefaults=false debug=false timeout=250000000
+flags "-default-start-timeout=10": rc=2 stderr="invalid value \"10\" for flag -default-start-timeout: parse error\nUsage of init:\n  -debug\n    \tlog per-unit start/active/failed progress\n  -default-start-timeout duration\n    \toverride the default per-unit start timeout\n  -exit-after-target\n    \tpower off as soon as the target is reached (for CI boot tests)\n  -force\n    \trun the boot sequence even when not PID 1\n  -no-default-paths\n    \tsearch only --unit-dir, not the default unit paths\n  -target string\n    \tboot target (default \"default.target\")\n  -unit-dir string\n    \textra unit dir (highest precedence)\n"
+flags "-default-start-timeout=0": target="default.target" force=false exit=false dir="" nodefaults=false debug=false timeout=0
+flags "-default-start-timeout=-5s": target="default.target" force=false exit=false dir="" nodefaults=false debug=false timeout=-5000000000
+flags "-default-start-timeout=1h2m3.5s": target="default.target" force=false exit=false dir="" nodefaults=false debug=false timeout=3723500000000
+flags "-default-start-timeout=3µs": target="default.target" force=false exit=false dir="" nodefaults=false debug=false timeout=3000
+flags "-default-start-timeout=.5s": target="default.target" force=false exit=false dir="" nodefaults=false debug=false timeout=500000000
+flags "-default-start-timeout=5.s": target="default.target" force=false exit=false dir="" nodefaults=false debug=false timeout=5000000000
+flags "-default-start-timeout=.s": rc=2 stderr="invalid value \".s\" for flag -default-start-timeout: parse error\nUsage of init:\n  -debug\n    \tlog per-unit start/active/failed progress\n  -default-start-timeout duration\n    \toverride the default per-unit start timeout\n  -exit-after-target\n    \tpower off as soon as the target is reached (for CI boot tests)\n  -force\n    \trun the boot sequence even when not PID 1\n  -no-default-paths\n    \tsearch only --unit-dir, not the default unit paths\n  -target string\n    \tboot target (default \"default.target\")\n  -unit-dir string\n    \textra unit dir (highest precedence)\n"
+flags "-bogus": rc=2 stderr="flag provided but not defined: -bogus\nUsage of init:\n  -debug\n    \tlog per-unit start/active/failed progress\n  -default-start-timeout duration\n    \toverride the default per-unit start timeout\n  -exit-after-target\n    \tpower off as soon as the target is reached (for CI boot tests)\n  -force\n    \trun the boot sequence even when not PID 1\n  -no-default-paths\n    \tsearch only --unit-dir, not the default unit paths\n  -target string\n    \tboot target (default \"default.target\")\n  -unit-dir string\n    \textra unit dir (highest precedence)\n"
+flags "-h": rc=2 stderr="Usage of init:\n  -debug\n    \tlog per-unit start/active/failed progress\n  -default-start-timeout duration\n    \toverride the default per-unit start timeout\n  -exit-after-target\n    \tpower off as soon as the target is reached (for CI boot tests)\n  -force\n    \trun the boot sequence even when not PID 1\n  -no-default-paths\n    \tsearch only --unit-dir, not the default unit paths\n  -target string\n    \tboot target (default \"default.target\")\n  -unit-dir string\n    \textra unit dir (highest precedence)\n"
+flags "--help": rc=2 stderr="Usage of init:\n  -debug\n    \tlog per-unit start/active/failed progress\n  -default-start-timeout duration\n    \toverride the default per-unit start timeout\n  -exit-after-target\n    \tpower off as soon as the target is reached (for CI boot tests)\n  -force\n    \trun the boot sequence even when not PID 1\n  -no-default-paths\n    \tsearch only --unit-dir, not the default unit paths\n  -target string\n    \tboot target (default \"default.target\")\n  -unit-dir string\n    \textra unit dir (highest precedence)\n"
+flags "-debug|rest|-force": target="default.target" force=false exit=false dir="" nodefaults=false debug=true timeout=0
+flags "-debug|--|-force": target="default.target" force=false exit=false dir="" nodefaults=false debug=true timeout=0
+flags "-": target="default.target" force=false exit=false dir="" nodefaults=false debug=false timeout=0
+flags "---x": rc=2 stderr="bad flag syntax: ---x\nUsage of init:\n  -debug\n    \tlog per-unit start/active/failed progress\n  -default-start-timeout duration\n    \toverride the default per-unit start timeout\n  -exit-after-target\n    \tpower off as soon as the target is reached (for CI boot tests)\n  -force\n    \trun the boot sequence even when not PID 1\n  -no-default-paths\n    \tsearch only --unit-dir, not the default unit paths\n  -target string\n    \tboot target (default \"default.target\")\n  -unit-dir string\n    \textra unit dir (highest precedence)\n"
+flags "-=x": rc=2 stderr="bad flag syntax: -=x\nUsage of init:\n  -debug\n    \tlog per-unit start/active/failed progress\n  -default-start-timeout duration\n    \toverride the default per-unit start timeout\n  -exit-after-target\n    \tpower off as soon as the target is reached (for CI boot tests)\n  -force\n    \trun the boot sequence even when not PID 1\n  -no-default-paths\n    \tsearch only --unit-dir, not the default unit paths\n  -target string\n    \tboot target (default \"default.target\")\n  -unit-dir string\n    \textra unit dir (highest precedence)\n"
+flags "-debug=1|-force=0": target="default.target" force=false exit=false dir="" nodefaults=false debug=true timeout=0
+flags "-target=|-unit-dir|": target="" force=false exit=false dir="" nodefaults=false debug=false timeout=0
+kmsg "6,1234,5678901,-;hello world": true "<6>[    5.678901] hello world\n"
+kmsg "3,1,0,-;boot|NL| SUBSYSTEM=x": true "<3>[    0.000000] boot\n"
+kmsg "14,99,123456789012,c;late message with ; semicolon and , comma": true "<14>[123456.789012] late message with ; semicolon and , comma\n"
+kmsg "nosemicolon": false ""
+kmsg "6,12;too few": false ""
+kmsg "x,1,2,-;bad priority": false ""
+kmsg "6,1,y,-;bad time": false ""
+kmsg "6,1,999999,-;": true "<6>[    0.999999] \n"
+kmsg "0,0,1000000,-,caller=T1;one second": true "<0>[    1.000000] one second\n"
+kmsg "6,7,59999999,-;trailing|NL|": true "<6>[   59.999999] trailing\n"
+kmsg "191,5,100000123456,-;wide": true "<191>[100000.123456] wide\n"
+hash "foo.service": 1562803102
+hash "getty@tty1.service": 2985497035
+hash "": 2166136261
+hash "a": 3826002220
+hash "singularity-compositor.service": 3691186163
+hash "dbus.socket": 3583455150
+mount proc /proc proc 14 "" 555 false
+mount sysfs /sys sysfs 14 "" 555 false
+mount devtmpfs /dev devtmpfs 16777218 "mode=755" 755 false
+mount tmpfs /run tmpfs 6 "mode=755" 755 false
+mount cgroup2 /sys/fs/cgroup cgroup2 14 "" 555 false
+mount devpts /dev/pts devpts 10 "mode=620,ptmxmode=666" 755 false
+mount tmpfs /dev/shm tmpfs 6 "mode=1777" 1777 false
+mount tmpfs /tmp tmpfs 6 "mode=1777" 1777 false
+mount mqueue /dev/mqueue mqueue 14 "" 755 true
+mount hugetlbfs /dev/hugepages hugetlbfs 6 "" 755 true
+mount securityfs /sys/kernel/security securityfs 14 "" 755 true
+mount debugfs /sys/kernel/debug debugfs 14 "" 700 true
+mount tracefs /sys/kernel/tracing tracefs 14 "" 700 true
+mount configfs /sys/kernel/config configfs 14 "" 755 true
+mount pstore /sys/fs/pstore pstore 14 "" 755 true
+mount bpf /sys/fs/bpf bpf 14 "mode=700" 700 true
+mount fusectl /sys/fs/fuse/connections fusectl 14 "" 755 true
+protected "": true
+protected "/": true
+protected "/init.scope": true
+protected "/system.slice/x.service": true
+protected "/system.slice": false
+protected "/user.slice/user-1001.slice/session-2.scope": true
+protected "/user.slice/user-1001.slice/session-2.scope/sub": false
+protected "/user.slice/session-x.scope.d/app.scope": false
+protected "/user.slice/app.scope": false
+protected "/session-1.scope": true
+meminfo: <nil> total=16384000000 available=307200000 swaptotal=8192000000 swapfree=1024000000 floor=512000000
+stall: <nil> 654321
+exhausted 0 0 0 0 5 100: false percent=5
+exhausted 16000000000 600000000 0 0 0 100: false percent=0
+exhausted 16000000000 400000000 0 0 0 100: true percent=0
+exhausted 16000000000 400000000 8000000000 4000000000 5 100: false percent=5
+exhausted 16000000000 400000000 8000000000 1000000000 5 100: true percent=5
+exhausted 16000000000 400000000 8000000000 4000000000 10 100: true percent=10
+exhausted 16000000000 400000000 8000000000 4000000000 9 100: false percent=9
+exhausted 1000000000 200000000 100 100 33 1000: false percent=3
+exhausted 1000000000 300000000 100 100 999 1000: false percent=99
+victim runaway: session=4311 leader="bash" bytes=4100096000 cgroup="/user.slice/user-1001.slice/app-dev.sinty.leafs.scope/init" pids=4311 5000 5007 5014 5021 5028 5035 5042 5049 5056 5063 5070 5077 5084 5091 5098 5105 5112 5119 5126 5133 5140 5147 5154 5161 5168 5175 5182 5189 5196 5203 5210 5217 5224 5231 5238 5245 5252 5259 5266 5273
+victim guarded: session=2087 leader="singularity-desktop" bytes=1024102400 cgroup="/user.slice/user-1001.slice/session-2.scope" pids=2111 2112
+victim tie: session=200 leader="early" bytes=5120000 cgroup="/user.slice/b" pids=200
+victim empty: none
+sealed before-flush: end
+sealed flush: 04010000
+sealed flush: 04200200d20938
+sealed flush: end
+sealed events: 042103009ef799e9050100
+sealed events: 04210300cba3cc8f0bffffffff0f00
+sealed events: 042103009ef799e9050009
+sealed events: 04210300af9e8df90800868004
+sealed events: 042202009ef799e90503
+sealed events: 042202009ef799e905ac02
+sealed events: 0423010001
+sealed events: 04200300010203
+sealed events: 04020000
+sealed events: end
+sealed after-unknown: end

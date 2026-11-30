@@ -1,0 +1,4 @@
+[Service]
+ExecStart=/bin/ok
+CPUSchedulingPolicy=rr
+CPUSchedulingPriority=100

@@ -1,0 +1,175 @@
+package sinty.atom
+
+import bootkit
+import std.format
+import std.fs
+import std.text
+
+// The account a service runs as.
+struct Identity {
+    User i64
+    Group i64
+    // Lists the group ids the account belongs to, the primary one first.
+    Groups bootkit.Names
+}
+
+// Where accounts are looked up.
+struct Accounts {
+    Users String
+    Groups String
+}
+
+// Looks accounts up in the files of the running system.
+fn SystemAccounts() Accounts {
+    Accounts { Users = "/etc/passwd" Groups = "/etc/group" }
+}
+
+fn countByte(value String, code u64) i32 {
+    var count = 0
+    var index u64 = 0
+    while index < text.ByteLen(value) {
+        if bootkit.ByteAt(value, index) == code {
+            count += 1
+        }
+        index += 1
+    }
+    count
+}
+
+// Returns the field of a colon-separated line at a position, with every
+// colon past the limit kept in the last field.
+fn colonField(line String, position i32, limit i32) String {
+    var field = 0
+    var start u64 = 0
+    var index u64 = 0
+    const size = text.ByteLen(line)
+    while index <= size {
+        const last = field == limit - 1
+        if index == size || (bootkit.ByteAt(line, index) == 58 && !last) {
+            if field == position return bootkit.Slice(line, start, index)
+            field += 1
+            start = index + 1
+        }
+        index += 1
+    }
+    ""
+}
+
+fn accountLines(path String) bootkit.Names {
+    var lines = bootkit.NoNames()
+    const content = fs.ReadTextSync(path, 4194304) else {
+        return lines
+    }
+    const size = text.ByteLen(content)
+    var start u64 = 0
+    var index u64 = 0
+    while index <= size {
+        if index == size || bootkit.ByteAt(content, index) == 10 {
+            const line = bootkit.Trim(bootkit.Slice(content, start, index))
+            if line != "" && !text.StartsWith(line, "#") {
+                lines.Append($line)
+            }
+            start = index + 1
+        }
+        index += 1
+    }
+    lines
+}
+
+fn plainName(name String) bool {
+    name != "" && !text.StartsWith(name, "+") && !text.StartsWith(name, "-")
+}
+
+fn listed(members String, name String) bool {
+    const size = text.ByteLen(members)
+    var start u64 = 0
+    var index u64 = 0
+    while index <= size {
+        if index == size || bootkit.ByteAt(members, index) == 44 {
+            if bootkit.Slice(members, start, index) == name return true
+            start = index + 1
+        }
+        index += 1
+    }
+    false
+}
+
+methods Accounts {
+    // Returns the id of a group by its name.
+    fn GroupNamed(self, name String) Option<i64> {
+        if !plainName(name) return .None
+        const lines = accountLines(self.Groups)
+        var index = 0
+        while index < lines.Len() {
+            const line = lines.At(index)
+            index += 1
+            if !text.StartsWith(line, name + ":") || countByte(line, 58) < 3 continue
+            const id = wholeNumber(colonField(line, 2, 4))
+            match id {
+                None: {}
+                Some(found): {
+                    return .Some(found)
+                }
+            }
+        }
+        .None
+    }
+
+    fn groupsOf(self, name String, primary i64) bootkit.Names {
+        var groups = bootkit.NoNames()
+        groups.Append(formatID(primary))
+        const lines = accountLines(self.Groups)
+        var index = 0
+        while index < lines.Len() {
+            const line = lines.At(index)
+            index += 1
+            if countByte(line, 58) < 3 || !listed(colonField(line, 3, 4), name) continue
+            const id = wholeNumber(colonField(line, 2, 4))
+            match id {
+                None: {}
+                Some(found): {
+                    if found != primary {
+                        groups.Append(formatID(found))
+                    }
+                }
+            }
+        }
+        groups
+    }
+
+    // Returns the ids of a user by its name, with the groups it belongs to.
+    fn UserNamed(self, name String) Option<Identity> {
+        if !plainName(name) return .None
+        const lines = accountLines(self.Users)
+        var index = 0
+        while index < lines.Len() {
+            const line = lines.At(index)
+            index += 1
+            if !text.StartsWith(line, name + ":") || countByte(line, 58) < 6 continue
+            const user = wholeNumber(colonField(line, 2, 7))
+            const group = wholeNumber(colonField(line, 3, 7))
+            const userID = match user {
+                None: {
+                    continue
+                }
+                Some(found): found
+            }
+            const groupID = match group {
+                None: {
+                    continue
+                }
+                Some(found): found
+            }
+            return .Some(Identity {
+                User = userID
+                Group = groupID
+                Groups = self.groupsOf(name, groupID)
+            })
+        }
+        .None
+    }
+}
+
+fn formatID(value i64) String {
+    format.I64(value)
+}

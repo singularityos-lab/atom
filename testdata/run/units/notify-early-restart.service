@@ -1,0 +1,8 @@
+[Unit]
+StartLimitBurst=2
+[Service]
+Type=notify
+ExecStart=/bin/sh -c 'echo run >> %t/%p.log; exit 1'
+Restart=on-failure
+RestartSec=50ms
+X-Settle=1200

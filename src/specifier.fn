@@ -1,0 +1,210 @@
+package sinty.atom
+
+import bootkit
+import std.bytes
+import std.text
+
+// The values the `%` specifiers of a unit expand to.
+struct Specifiers {
+    FullName String
+    Prefix String
+    Instance String
+    Machine String
+    Boot String
+    Host String
+    Home String
+    User String
+    UserID String
+    RuntimeDir String
+
+    fn Clone(self) Specifiers {
+        Specifiers {
+            FullName = text.Copy(self.FullName)
+            Prefix = text.Copy(self.Prefix)
+            Instance = text.Copy(self.Instance)
+            Machine = text.Copy(self.Machine)
+            Boot = text.Copy(self.Boot)
+            Host = text.Copy(self.Host)
+            Home = text.Copy(self.Home)
+            User = text.Copy(self.User)
+            UserID = text.Copy(self.UserID)
+            RuntimeDir = text.Copy(self.RuntimeDir)
+        }
+    }
+}
+
+// Returns specifiers that name nothing.
+fn NoSpecifiers() Specifiers {
+    Specifiers {
+        FullName = ""
+        Prefix = ""
+        Instance = ""
+        Machine = ""
+        Boot = ""
+        Host = ""
+        Home = ""
+        User = ""
+        UserID = ""
+        RuntimeDir = ""
+    }
+}
+
+// Returns the specifiers a unit gives by its own name.
+fn SpecifiersFor(unit UnitFile) Specifiers {
+    var specifiers = NoSpecifiers()
+    specifiers.FullName = text.Copy(unit.Name)
+    specifiers.Prefix = text.Copy(unit.Prefix)
+    specifiers.Instance = text.Copy(unit.Instance)
+    specifiers.RuntimeDir = "/run"
+    specifiers
+}
+
+fn orDefault(value String, missing String) String {
+    if value == "" return text.Copy(missing)
+    text.Copy(value)
+}
+
+fn hexDigitValue(code u64) u64 {
+    if code >= 48 && code <= 57 return code - 48
+    if code >= 97 && code <= 102 return code - 87
+    if code >= 65 && code <= 70 return code - 55
+    16
+}
+
+// Turns an escaped unit name back into a path: `-` is a slash and `\xNN` is
+// the byte it names.
+fn UnescapeName(value String) String {
+    const size = text.ByteLen(value)
+    const opened = bytes.NewBuilder(size + 1) else {
+        return text.Copy(value)
+    }
+    var builder = opened
+    var index u64 = 0
+    while index < size {
+        const code = bootkit.ByteAt(value, index)
+        var out = code
+        if code == 45 {
+            out = 47
+        }
+        if code == 92 && index + 3 < size && bootkit.ByteAt(value, index + 1) == 120 {
+            const high = hexDigitValue(bootkit.ByteAt(value, index + 2))
+            const low = hexDigitValue(bootkit.ByteAt(value, index + 3))
+            if high < 16 && low < 16 {
+                out = high * 16 + low
+                index += 3
+            }
+        }
+        // The builder was sized for the whole name.
+        discard builder.WriteByte(out)
+        index += 1
+    }
+    const done = builder.Finish() else {
+        return text.Copy(value)
+    }
+    const unescaped = done.Text() else {
+        return text.Copy(value)
+    }
+    unescaped
+}
+
+fn plainNameByte(code u64) bool {
+    if code == 95 || code == 46 || code == 58 return true
+    if code >= 65 && code <= 90 return true
+    if code >= 97 && code <= 122 return true
+    code >= 48 && code <= 57
+}
+
+// Escapes a path as a unit name: a slash is `-` and anything but letters,
+// digits, `_`, `.` and `:` is `\xNN`. A leading dot is escaped too.
+fn EscapeName(value String) String {
+    var out = ""
+    const digits = "0123456789abcdef"
+    var index u64 = 0
+    while index < text.ByteLen(value) {
+        const code = bootkit.ByteAt(value, index)
+        if code == 47 {
+            out += "-"
+        } else {
+            if plainNameByte(code) && !(code == 46 && index == 0) {
+                out += bootkit.Slice(value, index, index + 1)
+            } else {
+                out += "\\x" + bootkit.Slice(digits, code >> 4, (code >> 4) + 1) +
+                    bootkit.Slice(digits, code & 15, (code & 15) + 1)
+            }
+        }
+        index += 1
+    }
+    out
+}
+
+// Returns what a specifier about the unit's own name expands to.
+fn nameExpansion(code u64, specifiers Specifiers) String {
+    if code == 110 return text.Copy(specifiers.FullName)
+    if code == 78 return UnescapeName(specifiers.FullName)
+    if code == 112 return text.Copy(specifiers.Prefix)
+    if code == 80 return UnescapeName(specifiers.Prefix)
+    if code == 105 return text.Copy(specifiers.Instance)
+    if code == 73 return UnescapeName(specifiers.Instance)
+    if code != 102 return ""
+    if specifiers.Instance != "" return "/" + UnescapeName(specifiers.Instance)
+    "/" + UnescapeName(specifiers.Prefix)
+}
+
+// Returns what one specifier letter expands to, or nothing for a letter
+// that names nothing.
+fn expansion(code u64, specifiers Specifiers) String {
+    if code == 37 return "%"
+    if code == 116 return orDefault(specifiers.RuntimeDir, "/run")
+    if code == 104 return orDefault(specifiers.Home, "/root")
+    if code == 72 return text.Copy(specifiers.Host)
+    if code == 109 return text.Copy(specifiers.Machine)
+    if code == 98 return text.Copy(specifiers.Boot)
+    if code == 117 return orDefault(specifiers.User, "root")
+    if code == 85 return orDefault(specifiers.UserID, "0")
+    nameExpansion(code, specifiers)
+}
+
+// Expands the `%` specifiers of a value.
+fn ExpandSpecifiers(value String, specifiers Specifiers) String {
+    if firstIndex(value, 37) < 0 return text.Copy(value)
+    var out = ""
+    var start u64 = 0
+    var index u64 = 0
+    const size = text.ByteLen(value)
+    while index < size {
+        if bootkit.ByteAt(value, index) != 37 || index + 1 >= size {
+            index += 1
+            continue
+        }
+        const letter = bootkit.ByteAt(value, index + 1)
+        const expanded = expansion(letter, specifiers)
+        const known = expanded != "" || knownSpecifier(letter)
+        out += bootkit.Slice(value, start, index)
+        if known {
+            out += expanded
+        } else {
+            out += bootkit.Slice(value, index, index + 2)
+        }
+        index += 2
+        start = index
+    }
+    out + bootkit.Slice(value, start, size)
+}
+
+fn knownSpecifier(code u64) bool {
+    const letters = "%nNpPiIfthHmbuU"
+    firstIndex(letters, code) >= 0
+}
+
+methods UnitFile {
+    // Expands the specifiers of every value of the unit.
+    fn ResolveSpecifiers(&self, specifiers Specifiers) void {
+        var resolved = bootkit.NoNames()
+        var index = 0
+        while index < self.entryValue.Len() {
+            resolved.Append(ExpandSpecifiers(self.entryValue.At(index), specifiers))
+            index += 1
+        }
+        self.entryValue = resolved
+    }
+}

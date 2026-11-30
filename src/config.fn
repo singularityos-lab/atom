@@ -1,0 +1,410 @@
+package sinty.atom
+
+import bootkit
+import std.format
+import std.parse
+import std.text
+
+// Reports whether a word is one of the words of a list separated by spaces.
+fn oneOf(word String, list String) bool {
+    if word == "" || firstIndex(word, 32) >= 0 return false
+    const known = text.Find(" " + list + " ", " " + word + " ")
+    match known {
+        None: false
+        Some(index): true
+    }
+}
+
+// Returns how a service tells it is ready: `simple`, `exec`, `oneshot`,
+// `forking`, `notify`, `dbus` or `idle`. Anything else is `simple`.
+fn ServiceKind(value String) String {
+    const kind = lowerASCII(bootkit.Trim(value))
+    if oneOf(kind, "exec oneshot forking notify dbus idle") return kind
+    "simple"
+}
+
+// Returns when a service is restarted: `on-success`, `on-failure`,
+// `on-abnormal`, `on-abort`, `on-watchdog` or `always`. Anything else is
+// `no`.
+fn RestartMode(value String) String {
+    if oneOf(value, "on-success on-failure on-abnormal on-abort on-watchdog always") {
+        return text.Copy(value)
+    }
+    "no"
+}
+
+// The scheduling a service asks for. A policy or an I/O class below zero
+// means none was asked.
+struct Sched {
+    HasNice bool
+    Nice i64
+    Policy i64
+    Priority i64
+    IOClass i64
+    IOPriority i64
+
+    // Reports whether any scheduling was asked for.
+    fn Set(self) bool {
+        self.HasNice || self.Policy >= 0 || self.IOClass >= 0
+    }
+}
+
+// The resource limits of a unit, as the cgroup files take them. Empty or
+// zero means not set.
+struct Limits {
+    MemoryMax String
+    MemoryHigh String
+    CPUQuotaPercent i64
+    CPUWeight i64
+    TasksMax String
+    IOWeight i64
+}
+
+// What a service unit asks of the manager.
+struct ServiceConfig {
+    Name String
+    Kind String
+    ConditionPathExists bootkit.Names
+    // Hold the command lines as written; `ParseExecCommand` reads one.
+    ExecStartPre bootkit.Names
+    ExecStart bootkit.Names
+    ExecStartPost bootkit.Names
+    ExecStop bootkit.Names
+    ExecStopPost bootkit.Names
+    Environment bootkit.Names
+    EnvironmentFiles bootkit.Names
+    WorkingDir String
+    RemainAfterExit bool
+    NotifyAccess String
+    PIDFile String
+    BusName String
+    User String
+    Group String
+    RuntimeDirectory bootkit.Names
+    StateDirectory bootkit.Names
+    Restart String
+    // Hold time spans in nanoseconds.
+    RestartSec i64
+    StartLimitInterval i64
+    StartLimitBurst i64
+    WatchdogSec i64
+    TimeoutStartSec i64
+    RuntimeDir String
+    Sched Sched
+    Slice String
+    Limits Limits
+}
+
+fn noLimits() Limits {
+    Limits {
+        MemoryMax = ""
+        MemoryHigh = ""
+        CPUQuotaPercent = 0
+        CPUWeight = 0
+        TasksMax = ""
+        IOWeight = 0
+    }
+}
+
+fn setValue(unit UnitFile, section String, key String) String {
+    const value = unit.Get(section, key)
+    match value {
+        None: ""
+        Some(found): found
+    }
+}
+
+fn numberOr(number Option<i64>, missing i64) i64 {
+    match number {
+        None: missing
+        Some(found): found
+    }
+}
+
+fn schedPolicy(name String) i64 {
+    if name == "other" return 0
+    if name == "fifo" return 1
+    if name == "rr" return 2
+    if name == "batch" return 3
+    if name == "idle" return 5
+    - 1
+}
+
+fn ioClass(name String) i64 {
+    if name == "none" || name == "0" return 0
+    if name == "realtime" || name == "1" return 1
+    if name == "best-effort" || name == "2" return 2
+    if name == "idle" || name == "3" return 3
+    - 1
+}
+
+fn ioPriority(unit UnitFile) Result<i64, String> {
+    const priority = unit.Int("Service", "IOSchedulingPriority", 4)
+    if priority < 0 || priority > 7 {
+        return .Err("IOSchedulingPriority=" + format.I64(priority) + ": want 0..7")
+    }
+    .Ok(priority)
+}
+
+fn parseSched(unit UnitFile) Result<Sched, String> {
+    var sched = Sched {
+        HasNice = false
+        Nice = 0
+        Policy = -1
+        Priority = 0
+        IOClass = -1
+        IOPriority = 0
+    }
+    const nice = setValue(unit, "Service", "Nice")
+    if nice != "" {
+        const value = numberOr(wholeNumber(bootkit.Trim(nice)), -100)
+        if value < -20 || value > 19 return .Err("Nice=" + nice + ": want -20..19")
+        sched.HasNice = true
+        sched.Nice = value
+    }
+    const policy = setValue(unit, "Service", "CPUSchedulingPolicy")
+    if policy != "" {
+        sched.Policy = schedPolicy(bootkit.Trim(policy))
+        if sched.Policy < 0 return .Err("CPUSchedulingPolicy=" + policy + ": unknown policy")
+        if sched.Policy == 1 || sched.Policy == 2 {
+            const priority = unit.Int("Service", "CPUSchedulingPriority", 1)
+            if priority < 1 || priority > 99 {
+                return .Err("CPUSchedulingPriority=" + format.I64(priority) + ": want 1..99")
+            }
+            sched.Priority = priority
+        }
+    }
+    const class = setValue(unit, "Service", "IOSchedulingClass")
+    if class != "" {
+        sched.IOClass = ioClass(bootkit.Trim(class))
+        if sched.IOClass < 0 return .Err("IOSchedulingClass=" + class + ": unknown class")
+        const priority = ioPriority(unit) else reason {
+            return .Err(reason)
+        }
+        if sched.IOClass == 1 || sched.IOClass == 2 {
+            sched.IOPriority = priority
+        }
+        return .Ok(sched)
+    }
+    if setValue(unit, "Service", "IOSchedulingPriority") != "" {
+        const priority = ioPriority(unit) else reason {
+            return .Err(reason)
+        }
+        sched.IOClass = 2
+        sched.IOPriority = priority
+    }
+    .Ok(sched)
+}
+
+// The name every service belongs to unless it names a slice.
+fn DefaultSlice() String {
+    "system.slice"
+}
+
+fn sliceByte(code u64) bool {
+    if code >= 97 && code <= 122 return true
+    if code >= 65 && code <= 90 return true
+    if code >= 48 && code <= 57 return true
+    code == 45 || code == 95 || code == 46 || code == 64
+}
+
+// Reports whether a text is a slice name.
+fn ValidSlice(name String) bool {
+    const size = text.ByteLen(name)
+    if size <= 6 || bootkit.Slice(name, size - 6, size) != ".slice" || name == "-.slice" {
+        return false
+    }
+    var index u64 = 0
+    while index < size {
+        if !sliceByte(bootkit.ByteAt(name, index)) return false
+        index += 1
+    }
+    true
+}
+
+fn unsigned(value String) Option<u64> {
+    if value == "" return .None
+    var index u64 = 0
+    while index < text.ByteLen(value) {
+        if !digitByte(bootkit.ByteAt(value, index)) return .None
+        index += 1
+    }
+    const number = parse.U64(value) else {
+        return .None
+    }
+    .Some(number)
+}
+
+fn weightOf(unit UnitFile, section String, key String) Result<i64, String> {
+    const value = setValue(unit, section, key)
+    if bootkit.Trim(value) == "" return .Ok(0)
+    const weight = numberOr(wholeNumber(bootkit.Trim(value)), 0)
+    if weight < 1 || weight > 10000 return .Err(key + "=" + value + ": want 1..10000")
+    .Ok(weight)
+}
+
+// Reads a size such as `512M` in bytes.
+fn parseBytes(value String) Option<u64> {
+    const size = text.ByteLen(value)
+    const last = bootkit.ByteAt(value, size - 1)
+    var multiplier u64 = 1
+    if last == 75 || last == 107 {
+        multiplier = 1024
+    }
+    if last == 77 || last == 109 {
+        multiplier = 1048576
+    }
+    if last == 71 || last == 103 {
+        multiplier = 1073741824
+    }
+    if last == 84 || last == 116 {
+        multiplier = 1099511627776
+    }
+    var digits = text.Copy(value)
+    if multiplier != 1 {
+        digits = bootkit.Slice(value, 0, size - 1)
+    }
+    const number = unsigned(digits)
+    match number {
+        None: .None
+        Some(found): .Some(found * multiplier)
+    }
+}
+
+fn amountOf(unit UnitFile, section String, key String) Result<String, String> {
+    const value = bootkit.Trim(setValue(unit, section, key))
+    if value == "" return .Ok("")
+    if value == "infinity" return .Ok("max")
+    const size = parseBytes(value)
+    match size {
+        None: .Err(key + "=" + value + ": want a size")
+        Some(found): .Ok(format.U64(found))
+    }
+}
+
+// Reads the resource limits a section of a unit declares.
+fn ParseLimits(unit UnitFile, section String) Result<Limits, String> {
+    var limits = noLimits()
+    const cpu = weightOf(unit, section, "CPUWeight") else reason {
+        return .Err(reason)
+    }
+    limits.CPUWeight = cpu
+    const io = weightOf(unit, section, "IOWeight") else reason {
+        return .Err(reason)
+    }
+    limits.IOWeight = io
+    const quota = setValue(unit, section, "CPUQuota")
+    if bootkit.Trim(quota) != "" {
+        var digits = bootkit.Trim(quota)
+        const size = text.ByteLen(digits)
+        if bootkit.ByteAt(digits, size - 1) == 37 {
+            digits = bootkit.Slice(digits, 0, size - 1)
+        }
+        const percent = numberOr(wholeNumber(digits), 0)
+        if percent < 1 return .Err("CPUQuota=" + quota + ": want a percentage")
+        limits.CPUQuotaPercent = percent
+    }
+    const memoryMax = amountOf(unit, section, "MemoryMax") else reason {
+        return .Err(reason)
+    }
+    limits.MemoryMax = memoryMax
+    const memoryHigh = amountOf(unit, section, "MemoryHigh") else reason {
+        return .Err(reason)
+    }
+    limits.MemoryHigh = memoryHigh
+    const tasks = bootkit.Trim(setValue(unit, section, "TasksMax"))
+    if tasks != "" {
+        if tasks == "infinity" {
+            limits.TasksMax = "max"
+            return .Ok(limits)
+        }
+        const count = unsigned(tasks)
+        const valid = match count {
+            None: false
+            Some(found): found > 0 && found <= 4294967295
+        }
+        if !valid return .Err("TasksMax=" + tasks + ": want a count or infinity")
+        limits.TasksMax = tasks
+    }
+    .Ok(limits)
+}
+
+fn checkCommands(unit UnitFile, key String) Result<bootkit.Names, String> {
+    const lines = unit.List("Service", key)
+    var index = 0
+    while index < lines.Len() {
+        const command = ParseExecCommand(lines.At(index)) else reason {
+            return .Err(key + ": " + reason)
+        }
+        discard command
+        index += 1
+    }
+    .Ok(lines)
+}
+
+// Reads what a service unit asks of the manager, and refuses a unit whose
+// commands, scheduling, slice or limits do not make sense.
+fn ServiceConfigOf(unit UnitFile) Result<ServiceConfig, String> {
+    const startPre = checkCommands(unit, "ExecStartPre") else reason {
+        return .Err(reason)
+    }
+    const start = checkCommands(unit, "ExecStart") else reason {
+        return .Err(reason)
+    }
+    const startPost = checkCommands(unit, "ExecStartPost") else reason {
+        return .Err(reason)
+    }
+    const stop = checkCommands(unit, "ExecStop") else reason {
+        return .Err(reason)
+    }
+    const stopPost = checkCommands(unit, "ExecStopPost") else reason {
+        return .Err(reason)
+    }
+    var environment = bootkit.NoNames()
+    const lines = unit.List("Service", "Environment")
+    var index = 0
+    while index < lines.Len() {
+        appendFields(&environment, lines.At(index))
+        index += 1
+    }
+    const sched = parseSched(unit) else reason {
+        return .Err(reason)
+    }
+    const slice = unit.GetDefault("Service", "Slice", DefaultSlice())
+    if !ValidSlice(slice) return .Err("Slice=" + slice + ": not a slice name")
+    const limits = ParseLimits(unit, "Service") else reason {
+        return .Err(reason)
+    }
+    const anyTimeout = unit.Duration("Service", "TimeoutSec", 0)
+    .Ok(ServiceConfig {
+        Name = text.Copy(unit.Name)
+        Kind = ServiceKind(setValue(unit, "Service", "Type"))
+        ConditionPathExists = unit.List("Unit", "ConditionPathExists")
+        ExecStartPre = startPre
+        ExecStart = start
+        ExecStartPost = startPost
+        ExecStop = stop
+        ExecStopPost = stopPost
+        Environment = environment
+        EnvironmentFiles = unit.List("Service", "EnvironmentFile")
+        WorkingDir = unit.GetDefault("Service", "WorkingDirectory", "")
+        RemainAfterExit = unit.Bool("Service", "RemainAfterExit", false)
+        NotifyAccess = unit.GetDefault("Service", "NotifyAccess", "main")
+        PIDFile = unit.GetDefault("Service", "PIDFile", "")
+        BusName = unit.GetDefault("Service", "BusName", "")
+        User = unit.GetDefault("Service", "User", "")
+        Group = unit.GetDefault("Service", "Group", "")
+        RuntimeDirectory = unit.Words("Service", "RuntimeDirectory")
+        StateDirectory = unit.Words("Service", "StateDirectory")
+        Restart = RestartMode(unit.GetDefault("Service", "Restart", "no"))
+        RestartSec = unit.Duration("Service", "RestartSec", 100000000)
+        StartLimitInterval = unit.Duration("Unit", "StartLimitIntervalSec", 10000000000)
+        StartLimitBurst = unit.Int("Unit", "StartLimitBurst", 5)
+        WatchdogSec = unit.Duration("Service", "WatchdogSec", 0)
+        TimeoutStartSec = unit.Duration("Service", "TimeoutStartSec", anyTimeout)
+        RuntimeDir = "/run/atom"
+        Sched = sched
+        Slice = slice
+        Limits = limits
+    })
+}

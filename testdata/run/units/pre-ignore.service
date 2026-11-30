@@ -1,0 +1,4 @@
+[Service]
+ExecStartPre=-/bin/false
+ExecStartPre=-/nonexistent/pre
+ExecStart=/bin/sh -c 'echo main >> %t/%p.log; exec sleep 3'

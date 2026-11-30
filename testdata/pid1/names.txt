@@ -1,0 +1,6 @@
+foo.service
+getty@tty1.service
+
+a
+singularity-compositor.service
+dbus.socket
