@@ -1,11 +1,9 @@
 format foundation.package/v1
 name sinty.atom
 version 1.0.0
-language 1
+sdk ^1.1.0
 source src
 test_source tests
 dependency bootkit 0.1.0 path deps/sinty-initramfs/boot
-dependency linux ^0.1.8 registry foundation
+dependency linux ^0.1.49 registry foundation
 dependency dbus ^0.1.0 registry foundation
-native_source native/gzip.c target linux
-foreign c atom-native 1.0.0 path native abi c/v1

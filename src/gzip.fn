@@ -1,0 +1,290 @@
+package sinty.atom
+
+import linux
+
+// A gzip writer: deflate with the fixed Huffman codes and matches found
+// through a hash of three bytes, one block for every chunk read. It trades
+// some size for having no library to depend on.
+struct gzipSink {
+    out own linux.Scratch
+    descriptor i32
+    used u64
+    bits u64
+    count u64
+    failed bool
+    failure linux.Error
+
+    fn flush(&self) void {
+        const used = self.used
+        self.used = 0
+        if self.failed || used == 0 return
+        const written = self.out.WriteTo(self.descriptor, used)
+        match written {
+            Ok: {}
+            Err(error): {
+                self.failed = true
+                self.failure = error
+            }
+        }
+    }
+
+    fn byte(&self, value u64) void {
+        if self.used == self.out.Len() {
+            self.flush()
+        }
+        const low = u8.From(value & 255) else { return }
+        self.out.SetByte(self.used, low)
+        self.used += 1
+    }
+
+    // Adds bits, the lowest first, as deflate packs everything but codes.
+    fn bitsOf(&self, value u64, count u64) void {
+        self.bits = self.bits | (value << self.count)
+        self.count += count
+        while self.count >= 8 {
+            self.byte(self.bits & 255)
+            self.bits = self.bits >> 8
+            self.count -= 8
+        }
+    }
+
+    // Adds a Huffman code, which deflate packs with its highest bit first.
+    fn code(&self, value u64, count u64) void {
+        var reversed u64 = 0
+        var index u64 = 0
+        while index < count {
+            reversed = (reversed << 1) | ((value >> index) & 1)
+            index += 1
+        }
+        self.bitsOf(reversed, count)
+    }
+
+    // Adds a literal or length symbol in the fixed code of deflate.
+    fn symbol(&self, value u64) void {
+        if value < 144 {
+            self.code(48 + value, 8)
+            return
+        }
+        if value < 256 {
+            self.code(400 + value - 144, 9)
+            return
+        }
+        if value < 280 {
+            self.code(value - 256, 7)
+            return
+        }
+        self.code(192 + value - 280, 8)
+    }
+
+    fn copy(&self, length u64, distance u64) void {
+        const lengthBase [29]u64 = [
+            3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99,
+            115, 131, 163, 195, 227, 258
+        ]
+        const lengthExtra [29]u64 = [
+            0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0
+        ]
+        const distanceBase [30]u64 = [
+            1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025,
+            1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577
+        ]
+        const distanceExtra [30]u64 = [
+            0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12,
+            12, 13, 13
+        ]
+        var index usize = 28
+        while lengthBase[index] > length {
+            index -= 1
+        }
+        self.symbol(257 + u64.From(index))
+        self.bitsOf(length - lengthBase[index], lengthExtra[index])
+        var place usize = 29
+        while distanceBase[place] > distance {
+            place -= 1
+        }
+        self.code(u64.From(place), 5)
+        self.bitsOf(distance - distanceBase[place], distanceExtra[place])
+    }
+
+    fn word(&self, value u64) void {
+        var index u64 = 0
+        while index < 4 {
+            self.byte((value >> (index * 8)) & 255)
+            index += 1
+        }
+    }
+
+    // Writes one chunk as a deflate block of its own; `heads` keeps, for
+    // every hash, one past the last position that had it.
+    fn block(&self, data linux.Scratch, length u64, heads linux.Scratch) void {
+        heads.Fill(0)
+        self.bitsOf(0, 1)
+        self.bitsOf(1, 2)
+        var position u64 = 0
+        while position < length {
+            const found = gzipLongest(data, position, length, heads)
+            if found.length >= 3 {
+                self.copy(found.length, position - found.from)
+                position += found.length
+                continue
+            }
+            self.symbol(u64.From(data.Byte(position)))
+            position += 1
+        }
+        self.symbol(256)
+    }
+}
+
+// The longest earlier run that repeats what starts at a position.
+struct gzipRun {
+    from u64
+    length u64
+}
+
+// Finds the run through the hash of the next three bytes and records the
+// position under that hash.
+fn gzipLongest(data linux.Scratch, position u64, length u64, heads linux.Scratch) gzipRun {
+    if position + 3 > length return gzipRun { from = 0 length = 0 }
+    const slot = gzipHash(data, position) * 4
+    const candidate = u64.From(heads.Word32(slot))
+    const mark = u32.From(position + 1) else { return gzipRun { from = 0 length = 0 } }
+    heads.SetWord32(slot, mark)
+    if candidate == 0 return gzipRun { from = 0 length = 0 }
+    const from = candidate - 1
+    const limit = gzipLeast(length - position, 258)
+    var found u64 = 0
+    while found < limit && data.Byte(from + found) == data.Byte(position + found) {
+        found += 1
+    }
+    gzipRun { from = from length = found }
+}
+
+fn gzipLeast(left u64, right u64) u64 {
+    if left < right return left
+    right
+}
+
+fn gzipHash(data linux.Scratch, at u64) u64 {
+    const value = u64.From(data.Byte(at)) | (u64.From(data.Byte(at + 1)) << 8) |
+        (u64.From(data.Byte(at + 2)) << 16)
+    ((value * 2654435761) & 4294967295) >> 19
+}
+
+fn gzipCrcTable() Result<own linux.Scratch, linux.Error> {
+    const table = linux.NewScratch(1024) else error { return .Err(error) }
+    var value u64 = 0
+    while value < 256 {
+        var entry = value
+        var bit = 0
+        while bit < 8 {
+            if (entry & 1) != 0 {
+                entry = (entry >> 1) ^ 3988292384
+            } else {
+                entry = entry >> 1
+            }
+            bit += 1
+        }
+        const stored = u32.From(entry) else { return .Err(.Invalid) }
+        table.SetWord32(value * 4, stored)
+        value += 1
+    }
+    .Ok(table)
+}
+
+fn gzipCrc(table linux.Scratch, start u64, data linux.Scratch, length u64) u64 {
+    var crc = start ^ 4294967295
+    var index u64 = 0
+    while index < length {
+        const slot = (crc ^ u64.From(data.Byte(index))) & 255
+        crc = u64.From(table.Word32(slot * 4)) ^ (crc >> 8)
+        index += 1
+    }
+    crc ^ 4294967295
+}
+
+// What saving a dump kept.
+struct gzipSaved {
+    // Holds how many bytes were read.
+    Copied u64
+    // Tells that more bytes were waiting.
+    Truncated bool
+}
+
+// Copies at most `max` bytes from a descriptor into a gzip file, written
+// beside its final name and renamed once it is whole and on disk.
+fn gzipSave(source i32, path String, max u64) Result<gzipSaved, linux.Error> {
+    const part = path + ".part"
+    const target = linux.OpenToReplace(part) else error { return .Err(error) }
+    const written = gzipWrite(source, target, max)
+    linux.CloseDescriptor(target)
+    const saved = written else error {
+        discard linux.RemovePath(part)
+        return .Err(error)
+    }
+    linux.Rename(part, path) else error { return .Err(error) }
+    .Ok(saved)
+}
+
+fn gzipWrite(source i32, target i32, max u64) Result<gzipSaved, linux.Error> {
+    // A dump holds the memory of a program: only root reads it.
+    linux.ChangeDescriptorMode(target, 384) else error { return .Err(error) }
+    const input = linux.NewScratch(32768) else error { return .Err(error) }
+    const heads = linux.NewScratch(32768) else error { return .Err(error) }
+    const table = gzipCrcTable() else error { return .Err(error) }
+    const out = linux.NewScratch(65536) else error { return .Err(error) }
+    var sink = gzipSink {
+        out = out
+        descriptor = target
+        used = 0
+        bits = 0
+        count = 0
+        failed = false
+        failure = .Invalid
+    }
+    const header [10]u64 = [31, 139, 8, 0, 0, 0, 0, 0, 0, 255]
+    var index usize = 0
+    while index < 10 {
+        sink.byte(header[index])
+        index += 1
+    }
+    var total u64 = 0
+    var crc u64 = 0
+    while total < max && !sink.failed {
+        const want = gzipLeast(max - total, input.Len())
+        const got = input.ReadFrom(source, 0, want) else error { return .Err(error) }
+        if got == 0 break
+        crc = gzipCrc(table, crc, input, got)
+        sink.block(input, got, heads)
+        total += got
+    }
+    sink.bitsOf(1, 1)
+    sink.bitsOf(1, 2)
+    sink.symbol(256)
+    if sink.count > 0 {
+        sink.bitsOf(0, 8 - sink.count)
+    }
+    sink.word(crc)
+    sink.word(total & 4294967295)
+    sink.flush()
+    if sink.failed return .Err(sink.failure)
+    var truncated = false
+    if total == max {
+        const more = input.ReadFrom(source, 0, 1)
+        truncated = match more {
+            Ok(count): count > 0
+            Err(error): false
+        }
+    }
+    linux.SyncDescriptor(target) else error { return .Err(error) }
+    .Ok(gzipSaved { Copied = total Truncated = truncated })
+}
+
+// Reads a descriptor to its end and throws the bytes away, so that the
+// writer at the other end is not left waiting.
+fn gzipDrain(source i32) void {
+    const scratch = linux.NewScratch(65536) else { return }
+    while true {
+        const got = scratch.ReadFrom(source, 0, 65536) else { return }
+        if got == 0 return
+    }
+}

@@ -10,16 +10,6 @@ import std.parse
 import std.text
 import std.time
 
-extern c fn gzipSaveNative(
-    source i32,
-    path String,
-    max u64,
-    &copied u64,
-    &truncated i32
-) i32 as atom_gzip_save
-
-extern c fn drainNative(source i32) void as atom_drain
-
 // What is kept about one program that the kernel ended with a core dump.
 struct CoreRecord {
     // Holds the process id the program had.
@@ -368,15 +358,6 @@ fn announceCore(path String, record CoreRecord) void {
 
 // Names an error of the kernel by its number, for the ones a full or
 // read-only disk gives.
-fn errorName(code i32) String {
-    if code == 13 return "permission denied"
-    if code == 28 return "no space left on device"
-    if code == 30 return "read-only file system"
-    if code == 5 return "input/output error"
-    if code == 2 return "no such file or directory"
-    "errno " + format.I32(code)
-}
-
 // Where the dumps go and what tells about the program that left one.
 struct CoreConfig {
     // Names the directory the dumps are kept in.
@@ -473,19 +454,19 @@ fn SaveCore(config CoreConfig, arguments bootkit.Names, source i32) Result<void,
         record.Skipped = "low disk space"
     }
     if record.Skipped == "" {
-        var copied u64 = 0
-        var truncated i32 = 0
         const target = config.Directory + "/" + base + ".core.gz"
-        const code = gzipSaveNative(source, target, config.MaxCore, &copied, &truncated)
-        if code != 0 {
-            record.Skipped = "write " + target + ".part: " + errorName(code)
-        } else {
-            record.Core = base + ".core.gz"
-            record.CoreBytes = copied
-            record.Truncated = truncated != 0
+        match gzipSave(source, target, config.MaxCore) {
+            Ok(saved): {
+                record.Core = base + ".core.gz"
+                record.CoreBytes = saved.Copied
+                record.Truncated = saved.Truncated
+            }
+            Err(error): {
+                record.Skipped = "write " + target + ".part: " + errnoText(error)
+            }
         }
     }
-    drainNative(source)
+    gzipDrain(source)
     const path = config.Directory + "/" + base + ".json"
     const part = linux.OpenToReplace(path + ".part") else error {
         return .Err("open " + path + ".part: " + errnoText(error))
