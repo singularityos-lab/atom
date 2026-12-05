@@ -1,15 +1,15 @@
 package sinty.atom
 
-import bootkit
 import linux
 import std.text
+import texts
 
 // Runs the init under the name it was started with: as `init` it boots
 // the machine, as `atomctl`, `systemctl`, `reboot`, `poweroff` or `halt`
 // it talks to the running init, and under its own name it takes the task
 // as its first argument.
 fn main(args [String]) i32 {
-    var arguments = bootkit.NoNames()
+    var arguments = texts.NewList()
     for value in args {
         arguments.Append(value + "")
     }
@@ -17,7 +17,7 @@ fn main(args [String]) i32 {
     if name == "atomctl" return ControlMain(arguments)
     if name == "init" return InitMain(arguments)
     if name == "reboot" || name == "poweroff" || name == "halt" {
-        var verb = bootkit.NoNames()
+        var verb = texts.NewList()
         verb.Append(text.Copy(name))
         return ControlMain(verb)
     }
@@ -31,7 +31,7 @@ fn main(args [String]) i32 {
 }
 
 // Runs one task of the init named on its command line.
-fn runTask(chosen String, rest bootkit.Names) i32 {
+fn runTask(chosen String, rest texts.List) i32 {
     if chosen == "init" return InitMain(rest)
     if chosen == "ctl" return ControlMain(rest)
     if chosen == "run" return RunMain(rest)
@@ -50,7 +50,7 @@ fn runTask(chosen String, rest bootkit.Names) i32 {
     2
 }
 
-fn coreTask(rest bootkit.Names) i32 {
+fn coreTask(rest texts.List) i32 {
     const saved = SaveCore(DefaultCoreConfig(), rest, 0)
     match saved {
         Ok: 0

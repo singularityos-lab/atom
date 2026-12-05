@@ -5,6 +5,7 @@ import std.env
 import std.format
 import std.fs
 import std.text
+import texts
 
 // Returns a text with every occurrence of one piece replaced by another.
 fn replaced(value String, from String, to String) String {
@@ -30,7 +31,7 @@ fn replaced(value String, from String, to String) String {
 struct seen {
     unit String
     state String
-    events bootkit.Names
+    events texts.List
     // Holds the detail of the event that was awaited, once it came.
     detail String
     stateThen String
@@ -72,7 +73,7 @@ fn withoutSuffix(value String, suffix String) String {
     bootkit.Slice(value, 0, text.ByteLen(value) - text.ByteLen(suffix))
 }
 
-fn joined(values bootkit.Names, separator String) String {
+fn joined(values texts.List, separator String) String {
     var out = ""
     var index = 0
     while index < values.Len() {
@@ -104,7 +105,7 @@ fn scenario(&engine Engine, loader Loader, scratch String, name String) String {
     var watch = seen {
         unit = text.Copy(name)
         state = "inactive"
-        events = bootkit.NoNames()
+        events = texts.NewList()
         detail = ""
         stateThen = ""
         arrived = false
@@ -157,7 +158,7 @@ test "services start, fail, restart and stop as the reference runs them" {
         panic("cannot create a directory")
     }
     expect(bootkit.WritesText(scratch + "/envs.env", "FROMFILE=yes\nB=file\n"))
-    var paths = bootkit.NoNames()
+    var paths = texts.NewList()
     paths.Append(text.Copy(here))
     var identity = NoSpecifiers()
     identity.RuntimeDir = text.Copy(scratch)
@@ -175,7 +176,7 @@ test "services start, fail, restart and stop as the reference runs them" {
     match only {
         Ok(found): match found {
             Some(value): {
-                names = bootkit.NoNames()
+                names = texts.NewList()
                 appendFields(&names, value)
             }
             None: {}

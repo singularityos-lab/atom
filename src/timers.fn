@@ -3,6 +3,7 @@ package sinty.atom
 import bootkit
 import linux
 import std.text
+import texts
 
 // What a timer unit asks for: when to start which unit.
 struct Timer {
@@ -14,7 +15,7 @@ struct Timer {
     OnActiveSec i64
     OnUnitActiveSec i64
     OnUnitInactiveSec i64
-    OnCalendar bootkit.Names
+    OnCalendar texts.List
     Persistent bool
     RandomizedDelay i64
 }
@@ -79,7 +80,7 @@ fn weekdayOf(name String) i64 {
 
 // Reads `HH:MM` or `HH:MM:SS` as seconds into the day, or -1.
 fn clockSeconds(value String) i64 {
-    var parts = bootkit.NoNames()
+    var parts = texts.NewList()
     const size = text.ByteLen(value)
     var start u64 = 0
     var index u64 = 0
@@ -145,7 +146,7 @@ fn NextCalendar(expression String, now i64) i64 {
     if oneOf(named, "minutely hourly daily midnight weekly monthly yearly annually") {
         return nextNamed(named, now, moment)
     }
-    var fields = bootkit.NoNames()
+    var fields = texts.NewList()
     appendFields(&fields, spec)
     var weekday i64 = -1
     var clock = ""

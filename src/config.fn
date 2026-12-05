@@ -4,6 +4,7 @@ import bootkit
 import std.format
 import std.parse
 import std.text
+import texts
 
 // Reports whether a word is one of the words of a list separated by spaces.
 fn oneOf(word String, list String) bool {
@@ -64,15 +65,15 @@ struct Limits {
 struct ServiceConfig {
     Name String
     Kind String
-    ConditionPathExists bootkit.Names
+    ConditionPathExists texts.List
     // Hold the command lines as written; `ParseExecCommand` reads one.
-    ExecStartPre bootkit.Names
-    ExecStart bootkit.Names
-    ExecStartPost bootkit.Names
-    ExecStop bootkit.Names
-    ExecStopPost bootkit.Names
-    Environment bootkit.Names
-    EnvironmentFiles bootkit.Names
+    ExecStartPre texts.List
+    ExecStart texts.List
+    ExecStartPost texts.List
+    ExecStop texts.List
+    ExecStopPost texts.List
+    Environment texts.List
+    EnvironmentFiles texts.List
     WorkingDir String
     RemainAfterExit bool
     NotifyAccess String
@@ -80,8 +81,8 @@ struct ServiceConfig {
     BusName String
     User String
     Group String
-    RuntimeDirectory bootkit.Names
-    StateDirectory bootkit.Names
+    RuntimeDirectory texts.List
+    StateDirectory texts.List
     Restart String
     // Hold time spans in nanoseconds.
     RestartSec i64
@@ -329,7 +330,7 @@ fn ParseLimits(unit UnitFile, section String) Result<Limits, String> {
     .Ok(limits)
 }
 
-fn checkCommands(unit UnitFile, key String) Result<bootkit.Names, String> {
+fn checkCommands(unit UnitFile, key String) Result<texts.List, String> {
     const lines = unit.List("Service", key)
     var index = 0
     while index < lines.Len() {
@@ -360,7 +361,7 @@ fn ServiceConfigOf(unit UnitFile) Result<ServiceConfig, String> {
     const stopPost = checkCommands(unit, "ExecStopPost") else reason {
         return .Err(reason)
     }
-    var environment = bootkit.NoNames()
+    var environment = texts.NewList()
     const lines = unit.List("Service", "Environment")
     var index = 0
     while index < lines.Len() {

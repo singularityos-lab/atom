@@ -9,6 +9,7 @@ import std.json
 import std.parse
 import std.text
 import std.time
+import texts
 
 // What is kept about one program that the kernel ended with a core dump.
 struct CoreRecord {
@@ -25,7 +26,7 @@ struct CoreRecord {
     // Names its executable file.
     Exe String
     // Lists the words of its command line.
-    Cmdline bootkit.Names
+    Cmdline texts.List
     // Names the file its memory was kept in; empty when none was kept.
     Core String
     // Holds how many bytes of its memory were read.
@@ -193,11 +194,11 @@ fn describeCore(root String, &record CoreRecord) void {
 
 // The dumps already kept, oldest first, column by column.
 struct coreEntries {
-    bases bootkit.Names
-    times bootkit.Names
-    exes bootkit.Names
-    cores bootkit.Names
-    sizes bootkit.Names
+    bases texts.List
+    times texts.List
+    exes texts.List
+    cores texts.List
+    sizes texts.List
 }
 
 fn jsonField(&fields json.Object, name String) String {
@@ -213,11 +214,11 @@ fn jsonField(&fields json.Object, name String) String {
 
 fn readCoreEntries(directory String) coreEntries {
     var entries = coreEntries {
-        bases = bootkit.NoNames()
-        times = bootkit.NoNames()
-        exes = bootkit.NoNames()
-        cores = bootkit.NoNames()
-        sizes = bootkit.NoNames()
+        bases = texts.NewList()
+        times = texts.NewList()
+        exes = texts.NewList()
+        cores = texts.NewList()
+        sizes = texts.NewList()
     }
     const names = bootkit.ChildNames(directory).Sorted()
     var index = 0
@@ -261,8 +262,8 @@ fn readCoreEntries(directory String) coreEntries {
 }
 
 // Returns a list with one more entry at a place.
-fn inserted(names bootkit.Names, place i32, value String) bootkit.Names {
-    var out = bootkit.NoNames()
+fn inserted(names texts.List, place i32, value String) texts.List {
+    var out = texts.NewList()
     var index = 0
     while index < names.Len() {
         if index == place {
@@ -387,10 +388,10 @@ fn DefaultCoreConfig() CoreConfig {
 // Keeps the memory of a program the kernel ended, read from a descriptor,
 // with a record of what it was. The arguments are what the kernel passes:
 // process id, signal, time and user id.
-fn SaveCore(config CoreConfig, arguments bootkit.Names, source i32) Result<void, String> {
+fn SaveCore(config CoreConfig, arguments texts.List, source i32) Result<void, String> {
     linux.IdlePriority()
     if arguments.Len() < 4 return .Err("coredump: want pid, signal, time and uid")
-    var numbers = bootkit.NoNames()
+    var numbers = texts.NewList()
     var problem = ""
     var index = 0
     while index < 4 {
@@ -420,7 +421,7 @@ fn SaveCore(config CoreConfig, arguments bootkit.Names, source i32) Result<void,
         Time = numberOf(numbers.At(2))
         Comm = ""
         Exe = ""
-        Cmdline = bootkit.NoNames()
+        Cmdline = texts.NewList()
         Core = ""
         CoreBytes = 0
         Truncated = false

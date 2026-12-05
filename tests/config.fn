@@ -4,8 +4,9 @@ import bootkit
 import std.format
 import std.fs
 import std.text
+import texts
 
-fn commandLines(key String, lines bootkit.Names) String {
+fn commandLines(key String, lines texts.List) String {
     var out = ""
     var index = 0
     while index < lines.Len() {

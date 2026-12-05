@@ -3,10 +3,11 @@ package sinty.atom
 import bootkit
 import std.bytes
 import std.text
+import texts
 
 // One command line of a service, with the prefixes that change how it runs.
 struct ExecCommand {
-    Argv bootkit.Names
+    Argv texts.List
     // Tells that a failing exit is not a failure (`-`).
     IgnoreFailure bool
     // Tells that the next word is the program's own name (`@`).
@@ -33,7 +34,7 @@ fn unescapeByte(code u64) u64 {
 
 // Collects the words of a command line as they are split.
 struct argumentSplit {
-    arguments bootkit.Names
+    arguments texts.List
     current own bytes.Builder
     inArgument bool
     failed bool
@@ -118,13 +119,13 @@ fn blankArgumentByte(code u64) bool {
 
 // Splits a command line into words: white space separates, single quotes
 // keep everything, double quotes and a bare backslash allow escapes.
-fn splitArguments(line String) Result<bootkit.Names, String> {
+fn splitArguments(line String) Result<texts.List, String> {
     const size = text.ByteLen(line)
     const opened = bytes.NewBuilder(size + 1) else {
         return .Err("out of memory")
     }
     var split = argumentSplit {
-        arguments = bootkit.NoNames()
+        arguments = texts.NewList()
         current = opened
         inArgument = false
         failed = false
@@ -170,7 +171,7 @@ fn prefixByte(code u64) bool {
 fn ParseExecCommand(value String) Result<ExecCommand, String> {
     const line = bootkit.Trim(value)
     var command = ExecCommand {
-        Argv = bootkit.NoNames()
+        Argv = texts.NewList()
         IgnoreFailure = false
         Argv0Override = false
         FullPrivileges = false

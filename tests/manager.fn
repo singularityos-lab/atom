@@ -5,10 +5,11 @@ import linux
 import std.env
 import std.fs
 import std.text
+import texts
 
 // What a manager scenario collects between two points of its story.
 struct story {
-    hooks bootkit.Names
+    hooks texts.List
     scratch String
     answer String
     answered bool
@@ -53,7 +54,7 @@ fn flushed(&told story) String {
         out += "hook " + sorted.At(index) + "\n"
         index += 1
     }
-    told.hooks = bootkit.NoNames()
+    told.hooks = texts.NewList()
     out
 }
 
@@ -150,7 +151,7 @@ test "the manager builds, starts, serves and stops a tree as the reference does"
     const root = scratch + "/units"
     discard fs.CreateDirectory(root)
     buildTree(root, specification)
-    var paths = bootkit.NoNames()
+    var paths = texts.NewList()
     paths.Append(text.Copy(root))
     var identity = NoSpecifiers()
     identity.RuntimeDir = text.Copy(scratch)
@@ -163,7 +164,7 @@ test "the manager builds, starts, serves and stops a tree as the reference does"
     engine.StopTimeout = 300000000
     var manager = NewManager($engine, Loader { Paths = paths Identity = identity })
     var told = story {
-        hooks = bootkit.NoNames()
+        hooks = texts.NewList()
         scratch = text.Copy(scratch)
         answer = ""
         answered = false

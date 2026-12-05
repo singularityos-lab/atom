@@ -4,6 +4,7 @@ import bootkit
 import linux
 import std.format
 import std.text
+import texts
 
 // One request in progress: the start of a goal with everything it pulls
 // in, or the stop of a list of units one after the other.
@@ -15,11 +16,11 @@ struct transaction {
     // Tells to report a goal that ended up failed as an error.
     checked bool
     stopping bool
-    pending bootkit.Names
-    running bootkit.Names
-    done bootkit.Names
+    pending texts.List
+    running texts.List
+    done texts.List
     waits pairs
-    queue bootkit.Names
+    queue texts.List
 }
 
 struct transactionNode {
@@ -34,11 +35,11 @@ fn noTransaction() transaction {
         goal = ""
         checked = false
         stopping = false
-        pending = bootkit.NoNames()
-        running = bootkit.NoNames()
-        done = bootkit.NoNames()
+        pending = texts.NewList()
+        running = texts.NewList()
+        done = texts.NewList()
         waits = noPairs()
-        queue = bootkit.NoNames()
+        queue = texts.NewList()
     }
 }
 
@@ -63,7 +64,7 @@ fn transactionTaken(
 }
 
 // Lists the ids of the transactions of a list.
-fn transactionIDs(node Option<own transactionNode>, &out bootkit.Names) void {
+fn transactionIDs(node Option<own transactionNode>, &out texts.List) void {
     match node {
         None: {}
         Some(held): {
@@ -91,18 +92,18 @@ struct Manager {
     loader Loader
     kinds table
     paths table
-    missing bootkit.Names
-    masked bootkit.Names
+    missing texts.List
+    masked texts.List
     conflicts table
-    critical bootkit.Names
-    timerUnits bootkit.Names
+    critical texts.List
+    timerUnits texts.List
     serviceSocket table
     socketNames table
     socketServices table
     socketLimits table
     socketModes table
     socketAddresses table
-    acceptSockets bootkit.Names
+    acceptSockets texts.List
     listeners table
     acceptOf table
     acceptCount table
@@ -111,9 +112,9 @@ struct Manager {
     transactions Option<own transactionNode>
     nextID i64
     blockers pairs
-    eventKinds bootkit.Names
-    eventUnits bootkit.Names
-    eventDetails bootkit.Names
+    eventKinds texts.List
+    eventUnits texts.List
+    eventDetails texts.List
 }
 
 // Creates a manager with no units, around an engine.
@@ -124,18 +125,18 @@ fn NewManager($engine Engine, $loader Loader) Manager {
         loader = loader
         kinds = noTable()
         paths = noTable()
-        missing = bootkit.NoNames()
-        masked = bootkit.NoNames()
+        missing = texts.NewList()
+        masked = texts.NewList()
         conflicts = noTable()
-        critical = bootkit.NoNames()
-        timerUnits = bootkit.NoNames()
+        critical = texts.NewList()
+        timerUnits = texts.NewList()
         serviceSocket = noTable()
         socketNames = noTable()
         socketServices = noTable()
         socketLimits = noTable()
         socketModes = noTable()
         socketAddresses = noTable()
-        acceptSockets = bootkit.NoNames()
+        acceptSockets = texts.NewList()
         listeners = noTable()
         acceptOf = noTable()
         acceptCount = noTable()
@@ -144,9 +145,9 @@ fn NewManager($engine Engine, $loader Loader) Manager {
         transactions = .None
         nextID = 1
         blockers = noPairs()
-        eventKinds = bootkit.NoNames()
-        eventUnits = bootkit.NoNames()
-        eventDetails = bootkit.NoNames()
+        eventKinds = texts.NewList()
+        eventUnits = texts.NewList()
+        eventDetails = texts.NewList()
     }
 }
 
@@ -158,7 +159,7 @@ fn listenOn(network String, address String) Result<i32, linux.Error> {
     linux.ListenLocal(address)
 }
 
-fn appendNeighbours(&queue bootkit.Names, unit GraphUnit) void {
+fn appendNeighbours(&queue texts.List, unit GraphUnit) void {
     appendAll(&queue, unit.After)
     appendAll(&queue, unit.Before)
     appendAll(&queue, unit.Requires)
@@ -221,8 +222,8 @@ methods Manager {
     }
 
     // Loads one unit and returns the units it names.
-    fn addUnit(&self, name String) bootkit.Names {
-        var neighbours = bootkit.NoNames()
+    fn addUnit(&self, name String) texts.List {
+        var neighbours = texts.NewList()
         const loaded = self.loader.Load(name)
         const file = match loaded {
             Err(reason): {
@@ -269,19 +270,19 @@ methods Manager {
     // Loads the named units, separated by spaces, and everything they name
     // in turn. Units already known are left as they are.
     fn Build(&self, names String) void {
-        var queue = bootkit.NoNames()
+        var queue = texts.NewList()
         appendFields(&queue, names)
         self.buildAll(queue)
     }
 
     // Loads one unit by its exact name, and everything it names in turn.
     fn BuildUnit(&self, name String) void {
-        var queue = bootkit.NoNames()
+        var queue = texts.NewList()
         queue.Append(text.Copy(name))
         self.buildAll(queue)
     }
 
-    fn buildAll(&self, names bootkit.Names) void {
+    fn buildAll(&self, names texts.List) void {
         var queue = bootkit.CopyNames(names)
         var next = 0
         while next < queue.Len() {
@@ -293,17 +294,17 @@ methods Manager {
     }
 
     // Lists the units that were asked for and cannot be run, sorted.
-    fn Missing(self) bootkit.Names {
+    fn Missing(self) texts.List {
         self.missing.Sorted()
     }
 
     // Lists the units the boot must not go on without, sorted.
-    fn Critical(self) bootkit.Names {
+    fn Critical(self) texts.List {
         self.critical.Sorted()
     }
 
     // Lists the timer units that have a file, sorted.
-    fn TimerUnits(self) bootkit.Names {
+    fn TimerUnits(self) texts.List {
         self.timerUnits.Sorted()
     }
 
@@ -403,7 +404,7 @@ methods Manager {
     }
 
     fn closeAll(self, descriptors String) void {
-        var list = bootkit.NoNames()
+        var list = texts.NewList()
         appendFields(&list, descriptors)
         var index = 0
         while index < list.Len() {
@@ -413,7 +414,7 @@ methods Manager {
     }
 
     fn openSocket(&self, name String) void {
-        var lines = bootkit.NoNames()
+        var lines = texts.NewList()
         const addresses = self.socketAddresses.get(name)
         const size = text.ByteLen(addresses)
         var start u64 = 0
@@ -444,7 +445,7 @@ methods Manager {
         }
         self.listeners.set(name, bootkit.Trim(descriptors))
         if !self.acceptSockets.Contains(name) return
-        var accepting = bootkit.NoNames()
+        var accepting = texts.NewList()
         appendFields(&accepting, streams)
         var listener = 0
         while listener < accepting.Len() {
@@ -479,20 +480,20 @@ methods Manager {
     }
 
     // Lists the units that conflict with a unit and run a program now.
-    fn conflictTargets(self, name String) bootkit.Names {
-        var out = bootkit.NoNames()
+    fn conflictTargets(self, name String) texts.List {
+        var out = texts.NewList()
         appendFields(&out, self.conflicts.get(name))
         var index = 0
         while index < self.conflicts.size() {
             const other = self.conflicts.keys.At(index)
-            var declared = bootkit.NoNames()
+            var declared = texts.NewList()
             appendFields(&declared, self.conflicts.values.At(index))
             index += 1
             if other != name && declared.Contains(name) && !out.Contains(other) {
                 out.Append($other)
             }
         }
-        var active = bootkit.NoNames()
+        var active = texts.NewList()
         const sorted = out.Sorted()
         index = 0
         while index < sorted.Len() {
@@ -643,7 +644,7 @@ methods Manager {
             self.emit("finished", tag, "unknown unit " + name)
             return
         }
-        var queue = bootkit.NoNames()
+        var queue = texts.NewList()
         queue.Append(text.Copy(name))
         self.stopQueue(tag, name, queue)
     }
@@ -652,7 +653,7 @@ methods Manager {
     // started first, one unit after the other.
     fn StopTarget(&self, tag String, goal String) void {
         const plan = self.graph.PlanStop(goal)
-        var queue = bootkit.NoNames()
+        var queue = texts.NewList()
         var index = 0
         while index < plan.Layers.Len() {
             appendFields(&queue, plan.Layers.At(index))
@@ -661,7 +662,7 @@ methods Manager {
         self.stopQueue(tag, goal, queue)
     }
 
-    fn stopQueue(&self, tag String, goal String, queue bootkit.Names) void {
+    fn stopQueue(&self, tag String, goal String, queue texts.List) void {
         var current = noTransaction()
         current.id = self.nextID
         self.nextID += 1
@@ -683,7 +684,7 @@ methods Manager {
             const name = current.queue.At(0)
             current.queue = current.queue.WithoutAt(0)
             if !self.Engine.Has(name) || self.missing.Contains(name) continue
-            current.running = bootkit.NoNames()
+            current.running = texts.NewList()
             current.running.Append(text.Copy(name))
             self.Engine.Stop(name)
             return false
@@ -701,7 +702,7 @@ methods Manager {
         } else {
             self.emit("error", name, problem)
         }
-        var ids = bootkit.NoNames()
+        var ids = texts.NewList()
         transactionIDs(self.transactions, &ids)
         var index = 0
         while index < ids.Len() {
@@ -735,7 +736,7 @@ methods Manager {
                 self.startDone(blocked, "")
             }
         }
-        var ids = bootkit.NoNames()
+        var ids = texts.NewList()
         transactionIDs(self.transactions, &ids)
         index = 0
         while index < ids.Len() {
@@ -920,7 +921,7 @@ methods Manager {
 
     // Reports whether any request is still in progress.
     fn Busy(self) bool {
-        var ids = bootkit.NoNames()
+        var ids = texts.NewList()
         transactionIDs(self.transactions, &ids)
         ids.Len() > 0
     }

@@ -6,6 +6,7 @@ import std.bytes
 import std.format
 import std.fs
 import std.text
+import texts
 
 // The control group tree services are placed in.
 struct Cgroups {
@@ -72,7 +73,7 @@ struct Cgroups {
     // Lets the groups below a group use the listed controllers, names
     // between spaces.
     fn EnableControllers(self, group String, controllers String) bool {
-        var names = bootkit.NoNames()
+        var names = texts.NewList()
         appendFields(&names, controllers)
         if names.Len() == 0 return true
         var content = ""
@@ -111,8 +112,8 @@ struct Cgroups {
 
     // Turns on I/O cost accounting for every disk listed under a `block`
     // directory of sysfs, and returns the disks it was turned on for.
-    fn EnableIOCost(self, block String) bootkit.Names {
-        var enabled = bootkit.NoNames()
+    fn EnableIOCost(self, block String) texts.List {
+        var enabled = texts.NewList()
         const control = self.Root + "/io.cost.qos"
         if !bootkit.PathExists(control) return enabled
         const disks = bootkit.ChildNames(block).Sorted()
@@ -138,7 +139,7 @@ fn NewCgroups() Cgroups {
 }
 
 fn costless(disk String) bool {
-    var prefixes = bootkit.NoNames()
+    var prefixes = texts.NewList()
     appendFields(&prefixes, "loop ram zram dm- md sr fd nbd mtdblock")
     var index = 0
     while index < prefixes.Len() {

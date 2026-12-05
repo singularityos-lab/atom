@@ -8,6 +8,7 @@ import std.fs
 import std.io
 import std.parse
 import std.text
+import texts
 
 // Runs services: starts their programs, watches them, restarts them and
 // stops them. Everything happens in `Step`, one event at a time, so no two
@@ -21,10 +22,10 @@ struct Engine {
     timers table
     states table
     restarts table
-    eventKinds bootkit.Names
-    eventUnits bootkit.Names
-    eventDetails bootkit.Names
-    slices bootkit.Names
+    eventKinds texts.List
+    eventUnits texts.List
+    eventDetails texts.List
+    slices texts.List
     // Keeps what the services print, when `LogsOn` is set.
     Logs LogBook
     LogsOn bool
@@ -126,10 +127,10 @@ fn NewEngine(signals String) Result<Engine, String> {
         timers = noTable()
         states = noTable()
         restarts = noTable()
-        eventKinds = bootkit.NoNames()
-        eventUnits = bootkit.NoNames()
-        eventDetails = bootkit.NoNames()
-        slices = bootkit.NoNames()
+        eventKinds = texts.NewList()
+        eventUnits = texts.NewList()
+        eventDetails = texts.NewList()
+        slices = texts.NewList()
         Logs = NewLogBook(1000)
         LogsOn = false
         Cgroups = NewCgroups()
@@ -388,7 +389,7 @@ methods Engine {
     // spaces, with their limits.
     fn PrepareSlices(&self, names String) void {
         if !self.CgroupsOn return
-        var slices = bootkit.NoNames()
+        var slices = texts.NewList()
         appendFields(&slices, names)
         var index = 0
         while index < slices.Len() {
@@ -439,7 +440,7 @@ methods Engine {
         &self,
         &unit run,
         line String,
-        extra bootkit.Names,
+        extra texts.List,
         deadline i64,
         role String
     ) Result<i32, String> {
@@ -455,7 +456,7 @@ methods Engine {
             }
             path = found
         }
-        var settings = bootkit.NoNames()
+        var settings = texts.NewList()
         settings.Append("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
         appendAll(&settings, unit.config.Environment)
         appendAll(&settings, unit.fileEnv)
@@ -558,7 +559,7 @@ methods Engine {
                 }
                 Err(reason): {}
             }
-            const started = self.launch(&unit, line, bootkit.NoNames(), deadline, "helper")
+            const started = self.launch(&unit, line, texts.NewList(), deadline, "helper")
             match started {
                 Ok(process): {
                     unit.helper = process
@@ -681,7 +682,7 @@ methods Engine {
     }
 
     fn spawnMain(&self, &unit run) Result<void, String> {
-        var extra = bootkit.NoNames()
+        var extra = texts.NewList()
         if unit.config.Kind == "notify" {
             extra.Append("NOTIFY_SOCKET=" + self.notifyPath(unit))
             if unit.config.WatchdogSec > 0 {
@@ -770,7 +771,7 @@ methods Engine {
     fn allowRestart(self, &unit run) bool {
         const now = clock()
         const cutoff = now - unit.config.StartLimitInterval
-        var kept = bootkit.NoNames()
+        var kept = texts.NewList()
         var index = 0
         while index < unit.restartTimes.Len() {
             const at = unit.restartTimes.At(index)
@@ -1267,7 +1268,7 @@ methods Engine {
         .Ok
     }
 
-    fn managedDirectories(self, unit run, root String, names bootkit.Names) void {
+    fn managedDirectories(self, unit run, root String, names texts.List) void {
         var index = 0
         while index < names.Len() {
             const path = root + "/" + names.At(index)
@@ -1587,13 +1588,13 @@ methods Engine {
 }
 
 // Returns the command lines the current phase of a unit runs.
-fn phaseCommands(unit run) bootkit.Names {
+fn phaseCommands(unit run) texts.List {
     if unit.phase == "pre" return bootkit.CopyNames(unit.config.ExecStartPre)
     if unit.phase == "oneshot" return bootkit.CopyNames(unit.config.ExecStart)
     if unit.phase == "post" return bootkit.CopyNames(unit.config.ExecStartPost)
     if unit.phase == "stopcmd" return bootkit.CopyNames(unit.config.ExecStop)
     if unit.phase == "stoppost" return bootkit.CopyNames(unit.config.ExecStopPost)
-    bootkit.NoNames()
+    texts.NewList()
 }
 
 fn narrow32(value i64, otherwise i32) i32 {
@@ -1612,7 +1613,7 @@ fn unsigned32(value i64) u32 {
 
 // Names the descriptors handed to a service: its name once for each.
 fn passedNames(descriptors String, fdName String) String {
-    var list = bootkit.NoNames()
+    var list = texts.NewList()
     appendFields(&list, descriptors)
     var out = ""
     var index = 0

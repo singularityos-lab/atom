@@ -5,6 +5,7 @@ import linux
 import std.env
 import std.fs
 import std.text
+import texts
 
 // Lets the manager and its control server work for a while.
 fn serveControl(&manager Manager, &control Control, milliseconds i64) void {
@@ -43,7 +44,7 @@ test "the control socket answers every request as the reference does" {
     const root = scratch + "/units"
     discard fs.CreateDirectory(root)
     buildTree(root, specification)
-    var paths = bootkit.NoNames()
+    var paths = texts.NewList()
     paths.Append(text.Copy(root))
     var identity = NoSpecifiers()
     identity.RuntimeDir = text.Copy(scratch)

@@ -5,6 +5,7 @@ import linux
 import std.bytes
 import std.io
 import std.text
+import texts
 
 // Where the lines of the boot go: a file that can be followed, the kernel
 // log for the on-screen overlay, and the console unless `quiet` is set.
@@ -17,7 +18,7 @@ struct BootLog {
     Quiet bool
     file i32
     kernel i32
-    early bootkit.Names
+    early texts.List
 
     fn writeSinks(self, line String) void {
         const data = bytes.FromText(line + "\n")
@@ -56,7 +57,7 @@ struct BootLog {
             self.writeSinks(self.early.At(index))
             index += 1
         }
-        self.early = bootkit.NoNames()
+        self.early = texts.NewList()
     }
 
     // Records one line of the boot.
@@ -81,20 +82,20 @@ fn NewBootLog() BootLog {
         Quiet = false
         file = -1
         kernel = -1
-        early = bootkit.NoNames()
+        early = texts.NewList()
     }
 }
 
 // Reports whether the kernel command line holds exactly this word.
 fn commandLineHas(line String, word String) bool {
-    var words = bootkit.NoNames()
+    var words = texts.NewList()
     appendFields(&words, line)
     words.Contains(word)
 }
 
 // Returns the unit the kernel command line asks to boot into, or nothing.
 fn commandLineUnit(line String) String {
-    var words = bootkit.NoNames()
+    var words = texts.NewList()
     appendFields(&words, line)
     var index = 0
     while index < words.Len() {
@@ -117,8 +118,8 @@ fn ResolveTarget(asked String, line String) String {
 }
 
 // Splits a text into its lines, without the line ends.
-fn textLines(content String) bootkit.Names {
-    var lines = bootkit.NoNames()
+fn textLines(content String) texts.List {
+    var lines = texts.NewList()
     const size = text.ByteLen(content)
     var start u64 = 0
     var index u64 = 0

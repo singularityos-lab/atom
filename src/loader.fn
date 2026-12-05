@@ -4,10 +4,11 @@ import bootkit
 import linux
 import std.fs
 import std.text
+import texts
 
 // The directories units are looked for in, the first winning.
-fn DefaultSearchPath() bootkit.Names {
-    var paths = bootkit.NoNames()
+fn DefaultSearchPath() texts.List {
+    var paths = texts.NewList()
     paths.Append("/etc/atom/system")
     paths.Append("/run/atom/system")
     paths.Append("/usr/lib/atom/system")
@@ -21,8 +22,8 @@ fn DefaultSearchPath() bootkit.Names {
 // The units a unit was enabled to pull in, through its `.wants` and
 // `.requires` directories.
 struct EnabledDeps {
-    Wants bootkit.Names
-    Requires bootkit.Names
+    Wants texts.List
+    Requires texts.List
 }
 
 fn isFile(path String) bool {
@@ -58,7 +59,7 @@ fn isMasked(path String) bool {
 // Finds and reads units from the search path, with their drop-ins applied
 // and their specifiers expanded.
 struct Loader {
-    Paths bootkit.Names
+    Paths texts.List
     // Holds the specifiers of the machine; an empty one keeps its default.
     Identity Specifiers
 
@@ -91,9 +92,9 @@ struct Loader {
 
     // Lists the drop-in directories of a unit, the lowest precedence first
     // and the template's before the instance's.
-    fn dropinDirectories(self, name String) bootkit.Names {
+    fn dropinDirectories(self, name String) texts.List {
         const parts = SplitName(name)
-        var directories = bootkit.NoNames()
+        var directories = texts.NewList()
         var index = self.Paths.Len()
         while index > 0 {
             index -= 1
@@ -177,8 +178,8 @@ struct Loader {
         text.Copy(name)
     }
 
-    fn linksIn(self, first String, second String) bootkit.Names {
-        var found = bootkit.NoNames()
+    fn linksIn(self, first String, second String) texts.List {
+        var found = texts.NewList()
         var index = 0
         while index < self.Paths.Len() {
             collectLinks(&found, self.Paths.At(index) + "/" + first)
@@ -208,7 +209,7 @@ struct Loader {
     }
 }
 
-fn collectLinks(&found bootkit.Names, directory String) void {
+fn collectLinks(&found texts.List, directory String) void {
     const names = bootkit.ChildNames(directory).Sorted()
     var index = 0
     while index < names.Len() {

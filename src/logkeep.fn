@@ -5,6 +5,7 @@ import linux
 import std.bytes
 import std.format
 import std.fs
+import texts
 
 // A log file that takes bytes until it has reached its limit.
 struct logSink {
@@ -88,7 +89,7 @@ fn openLogSink(path String, limit u64, group i64, fresh bool) Result<logSink, St
 fn rotateLogs(directory String, keep i64) void {
     var number = keep - 1
     while number > 0 {
-        var names = bootkit.NoNames()
+        var names = texts.NewList()
         appendFields(&names, "kernel labwc")
         var index = 0
         while index < names.Len() {

@@ -6,11 +6,12 @@ import std.bytes
 import std.format
 import std.parse
 import std.text
+import texts
 
 // Returns the seconds the hardware watchdog is given, from
 // `sinit.watchdog=` on the kernel command line; zero turns it off.
 fn WatchdogTimeout(line String) i64 {
-    var words = bootkit.NoNames()
+    var words = texts.NewList()
     appendFields(&words, line)
     var index = 0
     while index < words.Len() {

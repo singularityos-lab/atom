@@ -2,13 +2,14 @@ package sinty.atom
 
 import bootkit
 import std.text
+import texts
 
 // The options read from a command line, and the words left after them.
 struct flagSet {
-    names bootkit.Names
-    values bootkit.Names
+    names texts.List
+    values texts.List
     // Lists the words after the options.
-    Rest bootkit.Names
+    Rest texts.List
     // Holds what is wrong with the options; empty when nothing is.
     Problem String
     // Tells that only the usage was asked for.
@@ -149,11 +150,11 @@ fn keepFlag(&flags flagSet, word flagWord, following String, more bool, kinds fl
 // Reads options written with one or two dashes, with a value after `=` or
 // as the next word; the switches take no value unless it follows `=`.
 // Reading stops at the first word that is not an option, or after `--`.
-fn readFlags(arguments bootkit.Names, valued String, switches String, spans String) flagSet {
+fn readFlags(arguments texts.List, valued String, switches String, spans String) flagSet {
     var flags = flagSet {
-        names = bootkit.NoNames()
-        values = bootkit.NoNames()
-        Rest = bootkit.NoNames()
+        names = texts.NewList()
+        values = texts.NewList()
+        Rest = texts.NewList()
         Problem = ""
         Help = false
     }

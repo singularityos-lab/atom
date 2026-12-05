@@ -6,6 +6,7 @@ import std.bytes
 import std.format
 import std.fs
 import std.text
+import texts
 
 // Where the control socket of the session lives.
 fn DefaultSDBSocket() String {
@@ -172,7 +173,7 @@ methods Control {
         var target = false
         var trial = false
         var attempts i64 = 0
-        var lines = bootkit.NoNames()
+        var lines = texts.NewList()
         const size = text.ByteLen(content)
         var start u64 = 0
         var index u64 = 0

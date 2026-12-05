@@ -3,6 +3,7 @@ package sinty.atom
 import bootkit
 import std.format
 import std.text
+import texts
 
 // Returns the kind a unit name declares with its suffix: `service`,
 // `target`, `socket`, `timer`, `path`, `mount`, `slice` or `scope`, or
@@ -92,14 +93,14 @@ struct UnitFile {
     Path String
     // Tells that the unit is masked: linked to the null device.
     Masked bool
-    Warnings bootkit.Names
-    sections bootkit.Names
-    entrySection bootkit.Names
-    entryKey bootkit.Names
-    entryValue bootkit.Names
+    Warnings texts.List
+    sections texts.List
+    entrySection texts.List
+    entryKey texts.List
+    entryValue texts.List
 
     // Lists the sections in the order they first appeared.
-    fn Sections(self) bootkit.Names {
+    fn Sections(self) texts.List {
         bootkit.CopyNames(self.sections)
     }
 
@@ -126,14 +127,14 @@ struct UnitFile {
 
     // Returns the values a key was given in a section, in order. An empty
     // assignment forgets the values before it.
-    fn List(self, section String, key String) bootkit.Names {
-        var out = bootkit.NoNames()
+    fn List(self, section String, key String) texts.List {
+        var out = texts.NewList()
         var index = 0
         while index < self.entryKey.Len() {
             if self.entrySection.At(index) == section && self.entryKey.At(index) == key {
                 const value = self.entryValue.At(index)
                 if value == "" {
-                    out = bootkit.NoNames()
+                    out = texts.NewList()
                 } else {
                     out.Append($value)
                 }
@@ -160,8 +161,8 @@ struct UnitFile {
     }
 
     // Returns the words of every value of a key, in order.
-    fn Words(self, section String, key String) bootkit.Names {
-        var out = bootkit.NoNames()
+    fn Words(self, section String, key String) texts.List {
+        var out = texts.NewList()
         const values = self.List(section, key)
         var index = 0
         while index < values.Len() {
@@ -280,11 +281,11 @@ fn NewUnitFile(name String) UnitFile {
         Instance = text.Copy(parts.Instance)
         Path = ""
         Masked = false
-        Warnings = bootkit.NoNames()
-        sections = bootkit.NoNames()
-        entrySection = bootkit.NoNames()
-        entryKey = bootkit.NoNames()
-        entryValue = bootkit.NoNames()
+        Warnings = texts.NewList()
+        sections = texts.NewList()
+        entrySection = texts.NewList()
+        entryKey = texts.NewList()
+        entryValue = texts.NewList()
     }
 }
 
@@ -293,7 +294,7 @@ fn blankByte(code u64) bool {
 }
 
 // Appends the words of a text, split at white space.
-fn appendFields(&out bootkit.Names, value String) void {
+fn appendFields(&out texts.List, value String) void {
     const size = text.ByteLen(value)
     var start u64 = 0
     var index u64 = 0

@@ -7,6 +7,7 @@ import std.format
 import std.fs
 import std.parse
 import std.text
+import texts
 
 // Sends the events of the init to the sealed log. What cannot be sent yet
 // waits, the oldest making room when too many wait.
@@ -17,7 +18,7 @@ struct SealedRecorder {
     Socket String
     component u64
     family String
-    pending bootkit.Names
+    pending texts.List
 
     // Looks the init up among the components the system declares.
     fn resolve(&self) bool {
@@ -28,7 +29,7 @@ struct SealedRecorder {
         const lines = textLines(content)
         var index = 0
         while index < lines.Len() {
-            var fields = bootkit.NoNames()
+            var fields = texts.NewList()
             appendFields(&fields, lines.At(index))
             index += 1
             if fields.Len() == 0 || text.StartsWith(fields.At(0), "#") continue
@@ -47,7 +48,7 @@ struct SealedRecorder {
         false
     }
 
-    fn send(self, code u64, arguments bootkit.Names) bool {
+    fn send(self, code u64, arguments texts.List) bool {
         const opened = bytes.NewBuilder(64) else {
             return false
         }
@@ -89,7 +90,7 @@ struct SealedRecorder {
     fn Flush(&self) void {
         if !self.resolve() return
         while self.pending.Len() > 0 {
-            var fields = bootkit.NoNames()
+            var fields = texts.NewList()
             appendFields(&fields, self.pending.At(0))
             const code = eventCode(fields.At(0), self.family)
             if code == 0 return
@@ -103,7 +104,7 @@ struct SealedRecorder {
         if self.pending.Len() == 64 {
             self.pending = self.pending.WithoutAt(0)
         }
-        var fields = bootkit.NoNames()
+        var fields = texts.NewList()
         appendFields(&fields, numbers)
         var entry = text.Copy(name)
         var index = 0
@@ -146,7 +147,7 @@ fn NewSealedRecorder() SealedRecorder {
         Socket = "/run/sealedlog/socket"
         component = 0
         family = ""
-        pending = bootkit.NoNames()
+        pending = texts.NewList()
     }
 }
 
@@ -158,7 +159,7 @@ fn knownFamily(name String) bool {
 // zero when the family has no such event.
 fn eventCode(name String, family String) u64 {
     const shared = "start ready stop fail crash restart timeout denied warn"
-    var words = bootkit.NoNames()
+    var words = texts.NewList()
     appendFields(&words, shared)
     const common = words.Find(name)
     if common >= 0 {
@@ -168,7 +169,7 @@ fn eventCode(name String, family String) u64 {
         return code + 1
     }
     if family != "init" return 0
-    var special = bootkit.NoNames()
+    var special = texts.NewList()
     appendFields(&special, "target unit-fail unit-restart shutdown")
     const local = special.Find(name)
     if local < 0 return 0
@@ -205,7 +206,7 @@ fn unitHash(unit String) u64 {
 // Reads back how a program ended from the words of a `failed` event.
 fn exitOfText(detail String) ExitInfo {
     var exit = noExit()
-    var fields = bootkit.NoNames()
+    var fields = texts.NewList()
     appendFields(&fields, detail)
     var index = 0
     while index < fields.Len() {

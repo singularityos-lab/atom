@@ -6,6 +6,7 @@ import std.bytes
 import std.format
 import std.parse
 import std.text
+import texts
 
 // What the kernel says about memory, in bytes.
 struct memoryState {
@@ -49,7 +50,7 @@ fn readMemoryState(path String) Option<memoryState> {
             const lines = textLines(found)
             var index = 0
             while index < lines.Len() {
-                var fields = bootkit.NoNames()
+                var fields = texts.NewList()
                 appendFields(&fields, lines.At(index))
                 index += 1
                 if fields.Len() < 2 continue
@@ -89,7 +90,7 @@ fn readFullStall(path String) u64 {
                 const line = lines.At(index)
                 index += 1
                 if !text.StartsWith(line, "full ") continue
-                var fields = bootkit.NoNames()
+                var fields = texts.NewList()
                 appendFields(&fields, line)
                 var position = 0
                 while position < fields.Len() {
@@ -125,7 +126,7 @@ fn anonymousBytes(status String) u64 {
     const lines = textLines(status)
     var index = 0
     while index < lines.Len() {
-        var fields = bootkit.NoNames()
+        var fields = texts.NewList()
         appendFields(&fields, lines.At(index))
         index += 1
         if fields.Len() < 2 continue
@@ -176,7 +177,7 @@ fn readHeldMemory(root String, pid i64) Option<heldMemory> {
     const closing = u64.From(end) else {
         return .None
     }
-    var fields = bootkit.NoNames()
+    var fields = texts.NewList()
     appendFields(&fields, bootkit.Slice(stat, closing + 1, text.ByteLen(stat)))
     if fields.Len() < 7 return .None
     var flags u64 = 0
@@ -255,12 +256,12 @@ fn noVictim() Victim {
 
 // The groups of processes found so far, column by column.
 struct victimTable {
-    keys bootkit.Names
-    cgroups bootkit.Names
-    sessions bootkit.Names
-    amounts bootkit.Names
-    processes bootkit.Names
-    leaders bootkit.Names
+    keys texts.List
+    cgroups texts.List
+    sessions texts.List
+    amounts texts.List
+    processes texts.List
+    leaders texts.List
 
     fn add(&self, held heldMemory) void {
         var session = held.session
@@ -322,8 +323,8 @@ fn unsignedOf(value String) u64 {
 }
 
 // Returns a list with one entry replaced.
-fn withEntry(names bootkit.Names, place i32, value String) bootkit.Names {
-    var out = bootkit.NoNames()
+fn withEntry(names texts.List, place i32, value String) texts.List {
+    var out = texts.NewList()
     var index = 0
     while index < names.Len() {
         if index == place {
@@ -338,7 +339,7 @@ fn withEntry(names bootkit.Names, place i32, value String) bootkit.Names {
 
 // Adds a number to numbers written in rising order between spaces.
 fn insertedNumber(list String, value i64) String {
-    var fields = bootkit.NoNames()
+    var fields = texts.NewList()
     appendFields(&fields, list)
     var out = ""
     var placed = false
@@ -362,12 +363,12 @@ fn insertedNumber(list String, value i64) String {
 // when nothing else is left. The init and the caller are never picked.
 fn PickVictim(root String) Victim {
     var table = victimTable {
-        keys = bootkit.NoNames()
-        cgroups = bootkit.NoNames()
-        sessions = bootkit.NoNames()
-        amounts = bootkit.NoNames()
-        processes = bootkit.NoNames()
-        leaders = bootkit.NoNames()
+        keys = texts.NewList()
+        cgroups = texts.NewList()
+        sessions = texts.NewList()
+        amounts = texts.NewList()
+        processes = texts.NewList()
+        leaders = texts.NewList()
     }
     const caller = i64.From(linux.Process())
     const entries = bootkit.ChildNames(root).Sorted()
@@ -456,7 +457,7 @@ struct MemoryGuard {
             }
             return false
         }
-        var fields = bootkit.NoNames()
+        var fields = texts.NewList()
         appendFields(&fields, victim.Processes)
         var stopped = 0
         var index = 0

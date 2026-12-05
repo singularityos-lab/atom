@@ -7,6 +7,7 @@ import std.format
 import std.fs
 import std.parse
 import std.text
+import texts
 
 fn byteIndex(data bytes.Bytes, code u64, start u64, size u64) u64 {
     var index = start
@@ -43,7 +44,7 @@ fn FormatKernelRecord(record bytes.Bytes) Option<own bytes.Bytes> {
     const head = headBytes.Text() else {
         return .None
     }
-    var fields = bootkit.NoNames()
+    var fields = texts.NewList()
     var start u64 = 0
     var index u64 = 0
     const length = text.ByteLen(head)

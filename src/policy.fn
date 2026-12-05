@@ -4,6 +4,7 @@ import bootkit
 import linux
 import std.fs
 import std.text
+import texts
 
 // How the main program of a service ended.
 struct ExitInfo {
@@ -51,7 +52,7 @@ fn quotedValue(value String) bool {
 // Adds the `NAME=value` settings of an environment file. Blank lines,
 // comments and lines without a name are skipped; one pair of quotes around
 // a value is dropped.
-fn appendEnvironment(&out bootkit.Names, content String) void {
+fn appendEnvironment(&out texts.List, content String) void {
     const size = text.ByteLen(content)
     var start u64 = 0
     var index u64 = 0
@@ -64,7 +65,7 @@ fn appendEnvironment(&out bootkit.Names, content String) void {
     }
 }
 
-fn appendSetting(&out bootkit.Names, line String) void {
+fn appendSetting(&out texts.List, line String) void {
     if line == "" || text.StartsWith(line, "#") || text.StartsWith(line, ";") return
     const equals = firstIndex(line, 61)
     if equals < 0 return
@@ -93,9 +94,9 @@ fn missingFile(path String) bool {
 
 // Reads the environment files a service names. Each entry may list several
 // paths; a path with a leading `-` may be missing.
-fn ReadEnvironmentFiles(specs bootkit.Names) Result<bootkit.Names, String> {
-    var out = bootkit.NoNames()
-    var paths = bootkit.NoNames()
+fn ReadEnvironmentFiles(specs texts.List) Result<texts.List, String> {
+    var out = texts.NewList()
+    var paths = texts.NewList()
     var index = 0
     while index < specs.Len() {
         appendFields(&paths, specs.At(index))

@@ -5,17 +5,18 @@ import linux
 import std.fs
 import std.parse
 import std.text
+import texts
 
 // Returns the places something is mounted at, as the kernel lists them.
-fn mountedTargets(table String) bootkit.Names {
-    var out = bootkit.NoNames()
+fn mountedTargets(table String) texts.List {
+    var out = texts.NewList()
     const content = fs.ReadTextSync(table, 1048576) else {
         return out
     }
     const lines = textLines(content)
     var index = 0
     while index < lines.Len() {
-        var fields = bootkit.NoNames()
+        var fields = texts.NewList()
         appendFields(&fields, lines.At(index))
         if fields.Len() >= 2 {
             out.Append(text.Copy(fields.At(1)))
@@ -80,7 +81,7 @@ fn MountProc(&log BootLog) void {
 // optional one that the kernel lacks is not worth a line.
 fn ensureMount(
     &log BootLog,
-    mounted bootkit.Names,
+    mounted texts.List,
     source String,
     target String,
     kind String,
@@ -137,7 +138,7 @@ fn MountAPIFilesystems(&log BootLog) void {
     const wanted = textLines(apiMountTable())
     var index = 0
     while index < wanted.Len() {
-        var fields = bootkit.NoNames()
+        var fields = texts.NewList()
         appendFields(&fields, wanted.At(index))
         index += 1
         if fields.Len() != 7 continue

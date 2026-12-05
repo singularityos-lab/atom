@@ -7,6 +7,7 @@ import std.format
 import std.fs
 import std.text
 import std.time
+import texts
 
 // Reads the number between the angle brackets a message starts with and
 // writes it as facility and severity, or returns nothing when it is not a
@@ -111,7 +112,7 @@ fn syslogUsage() String {
 // Runs the small system log daemon: it takes the messages programs send
 // to a datagram socket and appends them to a file, which it starts anew
 // when it has grown to eight mebibytes.
-fn SyslogMain(arguments bootkit.Names) i32 {
+fn SyslogMain(arguments texts.List) i32 {
     const flags = readFlags(arguments, "socket output kmsg", "", "")
     if refused(flags, syslogUsage()) return 2
     const socket = flags.Get("socket", "/dev/log")

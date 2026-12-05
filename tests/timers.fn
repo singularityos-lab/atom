@@ -5,9 +5,10 @@ import std.env
 import std.format
 import std.fs
 import std.text
+import texts
 
 fn calendarLines(spec String) String {
-    var moments = bootkit.NoNames()
+    var moments = texts.NewList()
     appendFields(
         &moments,
         "0 1700000000 1711846799 1711846801 1711839599 1729994400 1729990790 1735689599 " +
@@ -32,7 +33,7 @@ fn testTimer(name String) Timer {
         OnActiveSec = 0
         OnUnitActiveSec = 0
         OnUnitInactiveSec = 0
-        OnCalendar = bootkit.NoNames()
+        OnCalendar = texts.NewList()
         Persistent = false
         RandomizedDelay = 0
     }

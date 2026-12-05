@@ -4,8 +4,9 @@ import bootkit
 import std.format
 import std.fs
 import std.text
+import texts
 
-fn quotedList(values bootkit.Names) String {
+fn quotedList(values texts.List) String {
     var out = "["
     var index = 0
     while index < values.Len() {

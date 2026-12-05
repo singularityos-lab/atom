@@ -7,6 +7,7 @@ import std.fs
 import std.io
 import std.text
 import std.time
+import texts
 
 // What the init was asked on its command line.
 struct InitOptions {
@@ -127,7 +128,7 @@ fn clockSpan(value String) Option<i64> {
 
 // Reads the command line of the init the way it always was read: options
 // with one or two dashes, a value after `=` or as the next word.
-fn ParseInitOptions(arguments bootkit.Names) InitOptions {
+fn ParseInitOptions(arguments texts.List) InitOptions {
     const flags = readFlags(
         arguments,
         "target unit-dir",
@@ -178,7 +179,7 @@ fn kernelCommandLine() String {
 
 // Returns the value of the first `key=value` word of a command line.
 fn commandLineValue(line String, key String) String {
-    var words = bootkit.NoNames()
+    var words = texts.NewList()
     appendFields(&words, line)
     const prefix = key + "="
     var index = 0
@@ -256,7 +257,7 @@ fn probeCgroups(cgroups Cgroups, program String) String {
 // whether services can be started inside their own groups.
 fn setupCgroups(&log BootLog, &engine Engine) void {
     const cgroups = NewCgroups()
-    var slices = bootkit.NoNames()
+    var slices = texts.NewList()
     appendFields(&slices, "system.slice user.slice machine.slice")
     var index = 0
     while index < slices.Len() {
@@ -266,7 +267,7 @@ fn setupCgroups(&log BootLog, &engine Engine) void {
         index += 1
     }
     if !bootkit.PathExists(cgroups.Abs("cgroup.controllers")) return
-    var controllers = bootkit.NoNames()
+    var controllers = texts.NewList()
     appendFields(&controllers, "cpu io memory pids")
     index = 0
     while index < controllers.Len() {
@@ -285,7 +286,7 @@ fn setupCgroups(&log BootLog, &engine Engine) void {
 }
 
 fn bootLoader(options InitOptions) Loader {
-    var paths = bootkit.NoNames()
+    var paths = texts.NewList()
     if options.UnitDir != "" {
         paths.Append(text.Copy(options.UnitDir))
     }
@@ -680,7 +681,7 @@ fn Boot(options InitOptions) i32 {
 // Runs the init from its command line. It refuses to be anything but
 // process 1 unless forced, so that it cannot take a running system down by
 // mistake.
-fn InitMain(arguments bootkit.Names) i32 {
+fn InitMain(arguments texts.List) i32 {
     const options = ParseInitOptions(arguments)
     if options.Help {
         // Nothing can be done about a standard error that is closed.

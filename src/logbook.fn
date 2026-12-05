@@ -2,13 +2,14 @@ package sinty.atom
 
 import bootkit
 import std.text
+import texts
 
 // The last lines one unit printed.
 struct logRing {
     unit String
     // Hold full groups of lines, the oldest first, each line ended by a
     // line feed.
-    segments bootkit.Names
+    segments texts.List
     current String
     count i32
     // Holds what was printed after the last line feed.
@@ -55,7 +56,7 @@ fn ringText(node Option<own ringNode>, unit String) String {
 fn newRing(unit String) logRing {
     logRing {
         unit = text.Copy(unit)
-        segments = bootkit.NoNames()
+        segments = texts.NewList()
         current = ""
         count = 0
         partial = ""

@@ -3,6 +3,7 @@ package sinty.atom
 import bootkit
 import std.bytes
 import std.text
+import texts
 
 // The values the `%` specifiers of a unit expand to.
 struct Specifiers {
@@ -199,7 +200,7 @@ fn knownSpecifier(code u64) bool {
 methods UnitFile {
     // Expands the specifiers of every value of the unit.
     fn ResolveSpecifiers(&self, specifiers Specifiers) void {
-        var resolved = bootkit.NoNames()
+        var resolved = texts.NewList()
         var index = 0
         while index < self.entryValue.Len() {
             resolved.Append(ExpandSpecifiers(self.entryValue.At(index), specifiers))

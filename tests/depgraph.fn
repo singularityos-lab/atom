@@ -3,9 +3,10 @@ package sinty.atom
 import bootkit
 import std.format
 import std.fs
+import texts
 
-fn words(value String) bootkit.Names {
-    var out = bootkit.NoNames()
+fn words(value String) texts.List {
+    var out = texts.NewList()
     appendFields(&out, value)
     out
 }
@@ -13,14 +14,14 @@ fn words(value String) bootkit.Names {
 fn graphUnit(name String) GraphUnit {
     GraphUnit {
         Name = name + ""
-        After = bootkit.NoNames()
-        Before = bootkit.NoNames()
-        Requires = bootkit.NoNames()
-        Requisite = bootkit.NoNames()
-        Wants = bootkit.NoNames()
-        BindsTo = bootkit.NoNames()
-        PartOf = bootkit.NoNames()
-        Conflicts = bootkit.NoNames()
+        After = texts.NewList()
+        Before = texts.NewList()
+        Requires = texts.NewList()
+        Requisite = texts.NewList()
+        Wants = texts.NewList()
+        BindsTo = texts.NewList()
+        PartOf = texts.NewList()
+        Conflicts = texts.NewList()
     }
 }
 

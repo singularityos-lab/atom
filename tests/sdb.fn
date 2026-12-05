@@ -5,6 +5,7 @@ import linux
 import std.env
 import std.fs
 import std.text
+import texts
 
 test "the session socket drives the debug and SIX bridges as the reference does" {
     if linux.User() != 0 return
@@ -26,7 +27,7 @@ test "the session socket drives the debug and SIX bridges as the reference does"
     discard fs.CreateDirectory(scratch + "/efi")
     expect(bootkit.WritesText(scratch + "/bridge", ""))
     buildTree(root, specification)
-    var paths = bootkit.NoNames()
+    var paths = texts.NewList()
     paths.Append(text.Copy(root))
     var identity = NoSpecifiers()
     identity.RuntimeDir = text.Copy(scratch)

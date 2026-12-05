@@ -7,10 +7,11 @@ import std.env
 import std.format
 import std.fs
 import std.text
+import texts
 
 // Splits a text at every bar, keeping the empty parts.
-fn barFields(value String) bootkit.Names {
-    var out = bootkit.NoNames()
+fn barFields(value String) texts.List {
+    var out = texts.NewList()
     if value == "" return out
     const size = text.ByteLen(value)
     var start u64 = 0
@@ -25,7 +26,7 @@ fn barFields(value String) bootkit.Names {
     out
 }
 
-fn caseLines(name String) bootkit.Names {
+fn caseLines(name String) texts.List {
     const content = fs.ReadTextSync("testdata/pid1/" + name, 1048576) else {
         panic("no cases")
     }
@@ -65,7 +66,7 @@ fn mountLines() String {
     const wanted = textLines(apiMountTable())
     var index = 0
     while index < wanted.Len() {
-        var fields = bootkit.NoNames()
+        var fields = texts.NewList()
         appendFields(&fields, wanted.At(index))
         index += 1
         var data = ""
@@ -80,7 +81,7 @@ fn mountLines() String {
 }
 
 fn exhaustedLine(spec String) String {
-    var fields = bootkit.NoNames()
+    var fields = texts.NewList()
     appendFields(&fields, spec)
     const state = memoryState {
         total = unsignedOf(fields.At(0))

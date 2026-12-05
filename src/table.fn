@@ -5,11 +5,12 @@ import std.bytes
 import std.format
 import std.text
 import std.time
+import texts
 
 // A small table from a key to a value, both text.
 struct table {
-    keys bootkit.Names
-    values bootkit.Names
+    keys texts.List
+    values texts.List
 
     fn has(self, key String) bool {
         self.keys.Contains(key)
@@ -40,7 +41,7 @@ struct table {
 }
 
 fn noTable() table {
-    table { keys = bootkit.NoNames() values = bootkit.NoNames() }
+    table { keys = texts.NewList() values = texts.NewList() }
 }
 
 // Returns the time on a clock that only moves forward, in nanoseconds.

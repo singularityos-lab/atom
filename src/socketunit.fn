@@ -3,6 +3,7 @@ package sinty.atom
 import bootkit
 import std.format
 import std.text
+import texts
 
 // What a socket unit asks the manager to listen on, and for which service.
 struct SocketUnit {
@@ -18,9 +19,9 @@ struct SocketUnit {
     MaxConnections i64
     // Hold, entry by entry, `stream` or `datagram`, then `unix`, `tcp`,
     // `unixgram` or `udp`, then the path, `@name` or `host:port`.
-    Kinds bootkit.Names
-    Networks bootkit.Names
-    Addresses bootkit.Names
+    Kinds texts.List
+    Networks texts.List
+    Addresses texts.List
 }
 
 fn octalNumber(value String) Option<u32> {
@@ -76,9 +77,9 @@ fn SocketUnitOf(unit UnitFile) SocketUnit {
         Mode = 438
         Accept = trueWord(setValue(unit, "Socket", "Accept"))
         MaxConnections = 64
-        Kinds = bootkit.NoNames()
-        Networks = bootkit.NoNames()
-        Addresses = bootkit.NoNames()
+        Kinds = texts.NewList()
+        Networks = texts.NewList()
+        Addresses = texts.NewList()
     }
     const mode = octalNumber(bootkit.Trim(setValue(unit, "Socket", "SocketMode")))
     match mode {

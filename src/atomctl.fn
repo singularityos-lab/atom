@@ -7,6 +7,7 @@ import std.format
 import std.io
 import std.json
 import std.text
+import texts
 
 // What the manager answered to one request.
 struct controlAnswer {
@@ -16,8 +17,8 @@ struct controlAnswer {
     failure String
     state String
     // Lists the units as name, kind and state between tabs.
-    units bootkit.Names
-    lines bootkit.Names
+    units texts.List
+    lines texts.List
 }
 
 fn noAnswer(transport String) controlAnswer {
@@ -25,8 +26,8 @@ fn noAnswer(transport String) controlAnswer {
         transport = text.Copy(transport)
         failure = ""
         state = ""
-        units = bootkit.NoNames()
-        lines = bootkit.NoNames()
+        units = texts.NewList()
+        lines = texts.NewList()
     }
 }
 
@@ -234,7 +235,7 @@ fn printAnswer(command String, answer controlAnswer) void {
     }
     var row = 0
     while row < answer.units.Len() {
-        var fields = bootkit.NoNames()
+        var fields = texts.NewList()
         const line = answer.units.At(row)
         const size = text.ByteLen(line)
         var start u64 = 0
@@ -254,7 +255,7 @@ fn printAnswer(command String, answer controlAnswer) void {
 
 // Runs the command that talks to the manager: lists units, asks for
 // their state and logs, starts and stops them, shuts the machine down.
-fn ControlMain(arguments bootkit.Names) i32 {
+fn ControlMain(arguments texts.List) i32 {
     const flags = readFlags(arguments, "socket", "", "")
     if refused(flags, controlFlags()) return 2
     const socket = flags.Get("socket", DefaultControlSocket())
@@ -287,9 +288,9 @@ fn ControlMain(arguments bootkit.Names) i32 {
 // Runs the stand-in for `systemctl`: the verbs the manager knows are
 // passed on, the ones about a user manager do nothing, and the ones about
 // enabling units explain why they cannot work.
-fn SystemctlMain(arguments bootkit.Names) i32 {
+fn SystemctlMain(arguments texts.List) i32 {
     var user = false
-    var words = bootkit.NoNames()
+    var words = texts.NewList()
     var index = 0
     while index < arguments.Len() {
         const argument = arguments.At(index)
@@ -317,7 +318,7 @@ fn SystemctlMain(arguments bootkit.Names) i32 {
         )
         return 0
     }
-    var passed = bootkit.NoNames()
+    var passed = texts.NewList()
     if verb == "is-active" {
         passed.Append("status")
         passed.Append($unit)

@@ -4,13 +4,14 @@ import bootkit
 import std.format
 import std.fs
 import std.text
+import texts
 
 // The account a service runs as.
 struct Identity {
     User i64
     Group i64
     // Lists the group ids the account belongs to, the primary one first.
-    Groups bootkit.Names
+    Groups texts.List
 }
 
 // Where accounts are looked up.
@@ -55,8 +56,8 @@ fn colonField(line String, position i32, limit i32) String {
     ""
 }
 
-fn accountLines(path String) bootkit.Names {
-    var lines = bootkit.NoNames()
+fn accountLines(path String) texts.List {
+    var lines = texts.NewList()
     const content = fs.ReadTextSync(path, 4194304) else {
         return lines
     }
@@ -115,8 +116,8 @@ methods Accounts {
         .None
     }
 
-    fn groupsOf(self, name String, primary i64) bootkit.Names {
-        var groups = bootkit.NoNames()
+    fn groupsOf(self, name String, primary i64) texts.List {
+        var groups = texts.NewList()
         groups.Append(formatID(primary))
         const lines = accountLines(self.Groups)
         var index = 0

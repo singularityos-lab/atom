@@ -4,6 +4,7 @@ import bootkit
 import linux
 import std.format
 import std.text
+import texts
 
 // The runtime of one service: what it is doing and what it waits for.
 struct run {
@@ -28,7 +29,7 @@ struct run {
     stopRunning bool
     starting bool
     problem String
-    restartTimes bootkit.Names
+    restartTimes texts.List
     restartCount i64
     lastPing i64
     watchdogPending bool
@@ -38,7 +39,7 @@ struct run {
     user i64
     group i64
     groups String
-    fileEnv bootkit.Names
+    fileEnv texts.List
     startDeadline i64
     budget i64
     tries i32
@@ -77,14 +78,14 @@ fn emptyConfig() ServiceConfig {
     ServiceConfig {
         Name = ""
         Kind = "simple"
-        ConditionPathExists = bootkit.NoNames()
-        ExecStartPre = bootkit.NoNames()
-        ExecStart = bootkit.NoNames()
-        ExecStartPost = bootkit.NoNames()
-        ExecStop = bootkit.NoNames()
-        ExecStopPost = bootkit.NoNames()
-        Environment = bootkit.NoNames()
-        EnvironmentFiles = bootkit.NoNames()
+        ConditionPathExists = texts.NewList()
+        ExecStartPre = texts.NewList()
+        ExecStart = texts.NewList()
+        ExecStartPost = texts.NewList()
+        ExecStop = texts.NewList()
+        ExecStopPost = texts.NewList()
+        Environment = texts.NewList()
+        EnvironmentFiles = texts.NewList()
         WorkingDir = ""
         RemainAfterExit = false
         NotifyAccess = "main"
@@ -92,8 +93,8 @@ fn emptyConfig() ServiceConfig {
         BusName = ""
         User = ""
         Group = ""
-        RuntimeDirectory = bootkit.NoNames()
-        StateDirectory = bootkit.NoNames()
+        RuntimeDirectory = texts.NewList()
+        StateDirectory = texts.NewList()
         Restart = "no"
         RestartSec = 100000000
         StartLimitInterval = 10000000000
@@ -139,7 +140,7 @@ fn newRun($config ServiceConfig) run {
         stopRunning = false
         starting = false
         problem = ""
-        restartTimes = bootkit.NoNames()
+        restartTimes = texts.NewList()
         restartCount = 0
         lastPing = 0
         watchdogPending = false
@@ -149,7 +150,7 @@ fn newRun($config ServiceConfig) run {
         user = 0
         group = 0
         groups = ""
-        fileEnv = bootkit.NoNames()
+        fileEnv = texts.NewList()
         startDeadline = 0
         budget = 0
         tries = 0
@@ -233,9 +234,9 @@ fn settingKey(entry String) String {
 
 // Keeps the last setting of each name, in the order the kept ones appear,
 // and joins them with a NUL byte after each.
-fn environmentBlock(entries bootkit.Names) String {
-    var seen = bootkit.NoNames()
-    var kept = bootkit.NoNames()
+fn environmentBlock(entries texts.List) String {
+    var seen = texts.NewList()
+    var kept = texts.NewList()
     var index = entries.Len()
     while index > 0 {
         index -= 1
@@ -261,7 +262,7 @@ fn environmentBlock(entries bootkit.Names) String {
 }
 
 // Joins the words of a command with a NUL byte after each.
-fn argumentBlock(words bootkit.Names) String {
+fn argumentBlock(words texts.List) String {
     var out = ""
     var index = 0
     while index < words.Len() {
@@ -273,7 +274,7 @@ fn argumentBlock(words bootkit.Names) String {
 
 // Reports whether the conditions a unit puts on existing paths hold: every
 // plain one, and at least one of those marked with `|`.
-fn conditionsMet(conditions bootkit.Names) bool {
+fn conditionsMet(conditions texts.List) bool {
     var triggerSeen = false
     var triggerMet = false
     var index = 0

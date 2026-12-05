@@ -4,6 +4,7 @@ import bootkit
 import linux
 import std.format
 import std.text
+import texts
 
 fn runUsage() String {
     "Usage of run:\n" +
@@ -19,7 +20,7 @@ fn runUsage() String {
 
 // Writes a list the way the plan always was printed: between brackets,
 // with spaces.
-fn bracketed(names bootkit.Names) String {
+fn bracketed(names texts.List) String {
     "[" + joinNames(names) + "]"
 }
 
@@ -46,7 +47,7 @@ fn reachable(path String) bool {
 
 // Parses every unit file of the directories and prints what is wrong
 // with them. Returns 1 when anything is.
-fn checkUnits(directories bootkit.Names) i32 {
+fn checkUnits(directories texts.List) i32 {
     var parsed = 0
     var warned = 0
     var place = 0
@@ -95,8 +96,8 @@ fn checkUnits(directories bootkit.Names) i32 {
 
 // Lists the unit directories a command line asks for: the ones it names
 // between commas, then the usual ones when it asks for them or names none.
-fn runPaths(flags flagSet) bootkit.Names {
-    var paths = bootkit.NoNames()
+fn runPaths(flags flagSet) texts.List {
+    var paths = texts.NewList()
     const listed = flags.Get("unit-dir", "")
     const size = text.ByteLen(listed)
     var start u64 = 0
@@ -152,7 +153,7 @@ fn untilFinished(&manager Manager, tag String) String {
     ""
 }
 
-fn printStates(manager Manager, units bootkit.Names) void {
+fn printStates(manager Manager, units texts.List) void {
     const names = units.Sorted()
     say("state:\n")
     var row = 0
@@ -173,7 +174,7 @@ fn simulateStarts(&manager Manager) void {
 
 // Starts a target from unit directories without being the init: to try
 // a set of units, to print its plan or to check its files.
-fn RunMain(arguments bootkit.Names) i32 {
+fn RunMain(arguments texts.List) i32 {
     const flags = readFlags(
         arguments,
         "unit-dir target",

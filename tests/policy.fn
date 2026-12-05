@@ -5,6 +5,7 @@ import linux
 import std.format
 import std.fs
 import std.text
+import texts
 
 fn restartLine(mode String, exit ExitInfo) String {
     "restart " + mode + " code=" + format.I32(exit.Code) + " signaled=" +
@@ -26,7 +27,7 @@ fn restartLines(mode String) String {
 }
 
 fn environmentLine(first String, second String, third String) String {
-    var specs = bootkit.NoNames()
+    var specs = texts.NewList()
     if first != "" {
         specs.Append(text.Copy(first))
     }

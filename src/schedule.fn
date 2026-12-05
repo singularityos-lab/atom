@@ -1,8 +1,8 @@
 package sinty.atom
 
-import bootkit
 import std.format
 import std.text
+import texts
 
 // Tells when each timer unit elapses next, and remembers when each one
 // last did.
@@ -10,12 +10,12 @@ struct TimerSchedule {
     // Holds the time of the boot, in nanoseconds since 1970 UTC, that
     // `OnBootSec` counts from.
     BootTime i64
-    names bootkit.Names
-    units bootkit.Names
-    onBoot bootkit.Names
-    onActive bootkit.Names
-    onUnitActive bootkit.Names
-    calendars bootkit.Names
+    names texts.List
+    units texts.List
+    onBoot texts.List
+    onActive texts.List
+    onUnitActive texts.List
+    calendars texts.List
     last table
 
     // Adds a timer to the schedule.
@@ -62,8 +62,8 @@ struct TimerSchedule {
     }
 
     // Lists the timers that have elapsed by now.
-    fn Due(self, now i64) bootkit.Names {
-        var due = bootkit.NoNames()
+    fn Due(self, now i64) texts.List {
+        var due = texts.NewList()
         var index = 0
         while index < self.names.Len() {
             const at = self.elapse(index, now)
@@ -100,12 +100,12 @@ struct TimerSchedule {
 fn NewTimerSchedule(bootTime i64) TimerSchedule {
     TimerSchedule {
         BootTime = bootTime
-        names = bootkit.NoNames()
-        units = bootkit.NoNames()
-        onBoot = bootkit.NoNames()
-        onActive = bootkit.NoNames()
-        onUnitActive = bootkit.NoNames()
-        calendars = bootkit.NoNames()
+        names = texts.NewList()
+        units = texts.NewList()
+        onBoot = texts.NewList()
+        onActive = texts.NewList()
+        onUnitActive = texts.NewList()
+        calendars = texts.NewList()
         last = noTable()
     }
 }

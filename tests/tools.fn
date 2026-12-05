@@ -7,8 +7,9 @@ import std.env
 import std.format
 import std.fs
 import std.text
+import texts
 
-fn toolCases(name String) bootkit.Names {
+fn toolCases(name String) texts.List {
     const content = fs.ReadTextSync("testdata/tools/" + name, 1048576) else {
         panic("no cases")
     }
@@ -90,7 +91,7 @@ test "the log keeper reads levels and rotates files as the reference does" {
     const scratch = fs.CreateTempDirectory(loaderScratch(), "atom-keep-") else {
         panic("no scratch directory")
     }
-    var names = bootkit.NoNames()
+    var names = texts.NewList()
     appendFields(
         &names,
         "kernel.0.log kernel.1.log kernel.3.log kernel.4.log labwc.0.log labwc.2.log"
@@ -133,7 +134,7 @@ fn coreRun(config CoreConfig, label String, max u64, core String, arguments Stri
     const descriptor = linux.OpenToRead(source) else {
         panic("cannot open the core")
     }
-    var words = bootkit.NoNames()
+    var words = texts.NewList()
     appendFields(&words, arguments)
     const saved = SaveCore(limited, words, descriptor)
     linux.CloseDescriptor(descriptor)
@@ -186,7 +187,7 @@ test "core dumps are kept, limited, skipped and recorded as the reference does" 
         MaxCore = 1073741824
         MinFree = 0
     }
-    var words = bootkit.NoNames()
+    var words = texts.NewList()
     appendFields(&words, "4300 3 1600000000 0")
     const stored = SaveCore(apart, words, mixed)
     linux.CloseDescriptor(mixed)
@@ -222,7 +223,7 @@ test "core dumps are kept, limited, skipped and recorded as the reference does" 
         panic("no announcement")
     }
     out += "kmsg " + quote(announced) + "\n"
-    var cases = bootkit.NoNames()
+    var cases = texts.NewList()
     cases.Append("my app")
     cases.Append("")
     cases.Append("a/b")
