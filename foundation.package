@@ -8,3 +8,4 @@ dependency bootkit 0.1.0 path deps/sinty-initramfs/boot
 dependency linux ^0.2.3 registry foundation
 dependency dbus ^0.1.5 registry foundation
 dependency texts ^0.1.13 registry foundation
+dependency six ^0.1.0 registry foundation

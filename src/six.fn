@@ -1,0 +1,644 @@
+package sinty.atom
+
+import linux
+import six
+import texts
+import std.bytes
+import std.env
+import std.format
+import std.fs
+import std.text
+
+fn sixDrm() String {
+    "/compat/linux/usr/local/six-drm"
+}
+
+fn sixKmod() String {
+    "/usr/lib/six/kmod"
+}
+
+fn sixWlan() String {
+    "/tmp/six-wlan"
+}
+
+// Runs one stage of the SIX platform: `graphics` loads the display drivers
+// before the desktop starts, `devices` loads the drivers of the devices the
+// kernel finds and brings up wireless and Bluetooth, `camera` keeps the
+// camera daemon running and `audio` starts the audio bridge of each user
+// session.
+fn SixMain(rest texts.List) i32 {
+    if rest.Len() != 1 {
+        complain("sinit six: usage: sinit six <graphics|devices|camera|audio>\n")
+        return 2
+    }
+    const stage = rest.At(0)
+    if stage == "audio" return sixAudio()
+    const door = six.PassedDoor() else error {
+        complain("sinit six: " + error + "\n")
+        return 1
+    }
+    if stage == "graphics" return sixGraphics(door)
+    if stage == "devices" return sixDevices(door)
+    if stage == "camera" return sixCamera(door)
+    complain("sinit six: unknown stage " + quote(stage) + "\n")
+    2
+}
+
+fn sixLogs() String {
+    const found = env.Get("SIX_PLATFORM_LOGS") else {
+        return ""
+    }
+    match found {
+        Some(value): value
+        None: ""
+    }
+}
+
+fn sixRecord(log String, line String) void {
+    say(line + "\n")
+    const logs = sixLogs()
+    if logs == "" return
+    const file = linux.OpenToAppend(logs + "/" + log) else {
+        return
+    }
+    discard linux.WriteSome(file, bytes.FromText(line + "\n"))
+    linux.CloseDescriptor(file)
+}
+
+fn sixWords(first String) texts.List {
+    var words = texts.NewList()
+    words.Append($text.Copy(first))
+    words
+}
+
+fn sixPair(first String, second String) texts.List {
+    var words = sixWords(first)
+    words.Append($text.Copy(second))
+    words
+}
+
+fn sixRun(door six.Door, tool String, arguments texts.List) six.Outcome {
+    const outcome = door.Run(tool, arguments) else error {
+        say("SIX_PLATFORM " + tool + ": " + error + "\n")
+        return six.Outcome { Status = 127 Output = "" }
+    }
+    outcome
+}
+
+fn sixExists(path String) bool {
+    match fs.Exists(path) {
+        Ok(found): found
+        Err(error): false
+    }
+}
+
+fn sixIsSocket(path String) bool {
+    const status = linux.Status(path) else {
+        return false
+    }
+    (status.Mode & 61440) == 49152
+}
+
+// Loads the DRM stack and the drivers of the display controllers, waits
+// for the first card node and opens the nodes to the video group.
+fn sixGraphics(door six.Door) i32 {
+    const listed = sixRun(door, "pciconf", sixWords("-l"))
+    const listing = text.Copy(listed.Output)
+    const drivers = six.GraphicsModules(listing)
+    if drivers.Len() == 0 return 0
+    discard sixRun(door, "sysctl", sixWords("hw.sixdrm.render=0"))
+    var modules = texts.NewList()
+    for name in ["iic", "lindebugfs", "linuxkpi_video", "dmabuf", "drm", "ttm"] {
+        modules.Append(name + "")
+    }
+    var index i32 = 0
+    while index < drivers.Len() {
+        modules.Append($text.Copy(drivers.At(index)))
+        index += 1
+    }
+    index = 0
+    while index < modules.Len() {
+        const module = modules.At(index)
+        index += 1
+        if sixRun(door, "kldstat", sixPair("-qm", module)).Succeeded() continue
+        const loaded = sixRun(door, "kldload", sixWords(sixDrm() + "/" + module + ".ko"))
+        const lines = loaded.Lines()
+        var at i32 = 0
+        while at < lines.Len() {
+            sixRecord("graphics.log", "SIX_SYS gpu " + lines.At(at))
+            at += 1
+        }
+    }
+    var waited = 0
+    while waited < 40 && !sixRun(door, "card0", texts.NewList()).Succeeded() {
+        linux.Pause(250)
+        waited += 1
+    }
+    if six.HasPCIDevice(listing, "0x1002", "0x5159") {
+        discard fs.CreateDirectory("/etc/singularity")
+        discard fs.WriteTextAtomic("/etc/singularity/render-software", "", 16)
+    }
+    var video = ""
+    match fs.ReadTextSync("/etc/group", 4194304) {
+        Ok(groups): {
+            video = six.GroupNumber(groups, "video")
+        }
+        Err(error): {}
+    }
+    var access = texts.NewList()
+    if video != "" {
+        access.Append($text.Copy(video))
+    }
+    discard sixRun(door, "drm-access", access)
+    const named = texts.Join(drivers, " ")
+    if sixRun(door, "card0", texts.NewList()).Succeeded() {
+        sixRecord("graphics.log", "SIX_GPU_KMS " + named)
+        return 0
+    }
+    discard sixRun(door, "sysctl", sixWords("hw.sixdrm.render=1"))
+    sixRecord("graphics.log", "SIX_GPU_NONE " + named)
+    0
+}
+
+// What the devices stage has handled already, so that every device,
+// module and interface is dealt with once.
+struct sixDevicesState {
+    done texts.List
+    interfaces texts.List
+    next i32
+    wpaReady bool
+
+    fn first(&self, key String) bool {
+        if self.done.Contains(key) return false
+        self.done.Append($text.Copy(key))
+        true
+    }
+}
+
+fn sixLoad(door six.Door, path String) void {
+    const loaded = sixRun(door, "kldload", sixWords(path))
+    const output = texts.TrimSpace(loaded.Output)
+    if output != "" {
+        say("kldload " + path + ": " + output + "\n")
+    }
+}
+
+fn sixLoadKernelModule(door six.Door, &state sixDevicesState, line String) void {
+    const module = six.ModuleName(line)
+    if module == "" return
+    if !state.first("k." + module) return
+    var probe = sixPair("-q", "-n")
+    probe.Append(module + ".ko")
+    if sixRun(door, "kldstat", probe).Succeeded() return
+    if sixExists(sixKmod() + "/" + module + ".ko") {
+        sixLoad(door, sixKmod() + "/" + module + ".ko")
+    }
+}
+
+fn sixDrmModuleWanted(module String) bool {
+    if text.StartsWith(module, "if_") || text.StartsWith(module, "acpi_") return true
+    for name in ["amdsmu", "hms", "hmt", "ig4", "iichid"] {
+        if module == name return true
+    }
+    false
+}
+
+fn sixLoadDrmModule(door six.Door, path String) void {
+    if sixExists("/usr/local/six-drm/" + path) {
+        sixLoad(door, sixDrm() + "/" + path)
+    }
+}
+
+fn sixDevmatch(door six.Door, hints String, identity String) texts.List {
+    var arguments = sixPair("-h", hints)
+    if identity != "" {
+        arguments.Append("-p")
+        arguments.Append($text.Copy(identity))
+    }
+    texts.Fields(sixRun(door, "devmatch", arguments).Output)
+}
+
+fn sixScanUsb(door six.Door, &state sixDevicesState) void {
+    const devices = sixRun(door, "usb-devices", texts.NewList()).Lines()
+    var index i32 = 0
+    while index < devices.Len() {
+        const device = texts.TrimSpace(devices.At(index))
+        index += 1
+        if device == "" continue
+        if !state.first("u." + device) continue
+        var asked = sixPair("-d", device)
+        asked.Append("dump_device_desc")
+        const described = sixRun(door, "usbconfig", asked)
+        const descriptor = text.Copy(described.Output)
+        var current = sixPair("-d", device)
+        current.Append("dump_curr_config_desc")
+        const configured = sixRun(door, "usbconfig", current)
+        const configuration = text.Copy(configured.Output)
+        const identities = six.UnclaimedUSBIdentities(descriptor, configuration)
+        var at i32 = 0
+        while at < identities.Len() {
+            const identity = identities.At(at)
+            at += 1
+            if sixExists(sixKmod() + "/linker.hints") {
+                const kernel = sixDevmatch(door, sixKmod() + "/linker.hints", identity)
+                var k i32 = 0
+                while k < kernel.Len() {
+                    sixLoadKernelModule(door, &state, kernel.At(k))
+                    k += 1
+                }
+            }
+            const shipped = sixDevmatch(door, sixWlan() + "/linker.hints", identity)
+            var m i32 = 0
+            while m < shipped.Len() {
+                const module = six.ModuleName(shipped.At(m))
+                m += 1
+                if !text.StartsWith(module, "if_") continue
+                if !state.first("k." + module) continue
+                for helper in ["miibus", "uether"] {
+                    var probe = sixPair("-q", "-n")
+                    probe.Append(helper + ".ko")
+                    if !sixRun(door, "kldstat", probe).Succeeded() {
+                        sixLoadDrmModule(door, helper + ".ko")
+                    }
+                }
+                sixLoadDrmModule(door, module + ".ko")
+            }
+        }
+    }
+}
+
+fn sixWireBluetooth(door six.Door, &state sixDevicesState) void {
+    var unit = 0
+    while unit < 4 {
+        const device = "ubt" + format.I64(i64.From(unit))
+        unit += 1
+        if !sixRun(door, "ngctl", sixPair("info", device + ":")).Succeeded() continue
+        if !state.first("bt." + device) continue
+        const hci = device + "hci"
+        const l2cap = device + "l2cap"
+        const steps = [
+            "mkpeer " + device + ": hci hook drv",
+            "name " + device + ":hook " + hci,
+            "mkpeer " + hci + ": l2cap acl hci",
+            "name " + hci + ":acl " + l2cap,
+            "connect " + hci + ": btsock_hci_raw: raw " + device + "raw",
+            "connect " + l2cap + ": btsock_l2c_raw: ctl " + device + "ctl",
+            "connect " + l2cap + ": btsock_l2c: l2c " + device + "l2c",
+            "msg " + hci + ": init"
+        ]
+        for step in steps {
+            const arguments = texts.Split(step, 32)
+            const outcome = sixRun(door, "ngctl", arguments)
+            const output = texts.TrimSpace(outcome.Output)
+            if output != "" {
+                say("ngctl " + texts.Join(arguments, " ") + ": " + output + "\n")
+            }
+        }
+    }
+}
+
+fn sixBringUpWireless(door six.Door, &state sixDevicesState) void {
+    if !sixExists("/run/dbus") return
+    if !state.wpaReady {
+        discard fs.CreateDirectory("/run/wpa_supplicant")
+        state.wpaReady = true
+    }
+    const parents = texts.Fields(sixRun(door, "sysctl", sixPair("-n", "net.wlan.devices")).Output)
+    var index i32 = 0
+    while index < parents.Len() {
+        const parent = parents.At(index)
+        index += 1
+        if state.done.Contains("w." + parent) continue
+        const name = "wlan" + format.I64(i64.From(state.next))
+        state.next += 1
+        var create = sixPair(name, "create")
+        create.Append("wlandev")
+        create.Append($text.Copy(parent))
+        const created = sixRun(door, "ifconfig", create)
+        if !created.Succeeded() {
+            say("ifconfig " + name + " create wlandev " + parent + ": " + texts.TrimSpace(created.Output) + "\n")
+            continue
+        }
+        discard state.first("w." + parent)
+        discard sixRun(door, "ifconfig", sixPair(name, "up"))
+        state.interfaces.Append($text.Copy(name))
+        say("wireless " + name + " on " + parent + "\n")
+    }
+    var at i32 = 0
+    while at < state.interfaces.Len() {
+        const name = state.interfaces.At(at)
+        at += 1
+        if sixIsSocket("/run/wpa_supplicant/" + name) continue
+        var arguments = sixPair("-B", "-i")
+        for word in [text.Copy(name), "-D", "bsd", "-c", sixWlan() + "/wpa.conf", "-P", sixWlan() + "/" + name + ".pid"] {
+            arguments.Append(word + "")
+        }
+        const logs = sixLogs()
+        if logs == "" {
+            discard sixRun(door, "wpa_supplicant", arguments)
+            continue
+        }
+        const started = door.RunLogged(logs + "/wpa-" + name + ".log", "wpa_supplicant", arguments) else error {
+            say("wpa_supplicant " + name + ": " + error + "\n")
+            continue
+        }
+        if !started.Succeeded() {
+            say("wpa_supplicant " + name + " status " + format.I64(started.Status) + "\n")
+        }
+    }
+}
+
+// Loads the drivers the device tables name for the devices the kernel left
+// without one, the USB ones included, wires Bluetooth controllers and,
+// once the system bus is up, brings up wireless interfaces with their
+// supplicant. It looks again on every device event and every three seconds.
+fn sixDevices(door six.Door) i32 {
+    const prepared = sixRun(door, "prepare-wlan", texts.NewList())
+    if !prepared.Succeeded() {
+        say("prepare-wlan status " + format.I64(prepared.Status) + ": " + texts.TrimSpace(prepared.Output) + "\n")
+    }
+    const widened = sixRun(door, "sysctl", sixWords("kern.module_path=+drm"))
+    say("module path: " + texts.TrimSpace(widened.Output) + "\n")
+    var state = sixDevicesState {
+        done = texts.NewList()
+        interfaces = texts.NewList()
+        next = 0
+        wpaReady = false
+    }
+    while true {
+        const alive = door.Run("card0", texts.NewList()) else error {
+            say("SIX platform door: " + error + "\n")
+            return 1
+        }
+        discard alive
+        sixScanUsb(door, &state)
+        sixWireBluetooth(door, &state)
+        if sixExists(sixKmod() + "/linker.hints") {
+            const kernel = sixDevmatch(door, sixKmod() + "/linker.hints", "")
+            var k i32 = 0
+            while k < kernel.Len() {
+                sixLoadKernelModule(door, &state, kernel.At(k))
+                k += 1
+            }
+        }
+        const shipped = sixDevmatch(door, sixWlan() + "/linker.hints", "")
+        var m i32 = 0
+        while m < shipped.Len() {
+            const module = six.ModuleName(shipped.At(m))
+            m += 1
+            if !sixDrmModuleWanted(module) continue
+            if !state.first("k." + module) continue
+            sixLoadDrmModule(door, module + ".ko")
+        }
+        sixBringUpWireless(door, &state)
+        const event = door.NextEvent(3000) else error {
+            linux.Pause(3000)
+            continue
+        }
+        match event {
+            Some(line): say("event " + line + "\n")
+            None: {}
+        }
+    }
+    0
+}
+
+// Keeps the camera daemon running, starting it again five seconds after
+// it ends.
+fn sixCamera(door six.Door) i32 {
+    while true {
+        const alive = door.Run("card0", texts.NewList()) else error {
+            say("SIX platform door: " + error + "\n")
+            return 1
+        }
+        discard alive
+        const logs = sixLogs()
+        if logs == "" {
+            const outcome = sixRun(door, "sixuvcd", texts.NewList())
+            say(outcome.Output)
+        } else {
+            match door.RunLogged(logs + "/sixuvcd.log", "sixuvcd", texts.NewList()) {
+                Ok(outcome): say("sixuvcd status " + format.I64(outcome.Status) + "\n")
+                Err(error): say("sixuvcd: " + error + "\n")
+            }
+        }
+        linux.Pause(5000)
+    }
+    0
+}
+
+// Starts the audio bridge in the session of each user whose PipeWire
+// socket appears, and waits for the socket to go away before looking for
+// the next one.
+fn sixAudio() i32 {
+    while true {
+        discard linux.Reap()
+        const users = sixNames("/run/user")
+        var index i32 = 0
+        while index < users.Len() {
+            const socket = "/run/user/" + users.At(index) + "/pipewire-0"
+            index += 1
+            if !sixIsSocket(socket) continue
+            sixStartAudioSession()
+            while sixIsSocket(socket) {
+                discard linux.Reap()
+                linux.Pause(5000)
+            }
+        }
+        linux.Pause(5000)
+    }
+    0
+}
+
+fn sixNames(directory String) texts.List {
+    var names = texts.NewList()
+    const opened = fs.OpenDir(directory) else {
+        return names
+    }
+    var reader = opened
+    var more = true
+    while more {
+        const next = reader.Next() else {
+            return names.Sorted()
+        }
+        match next {
+            Some(name): names.Append($name)
+            None: {
+                more = false
+            }
+        }
+    }
+    names.Sorted()
+}
+
+// The environment of a graphical session, taken from one of its processes.
+struct sixSession {
+    user u32
+    entries texts.List
+}
+
+fn sixFindSession() Option<sixSession> {
+    const processes = sixNames("/proc")
+    var index i32 = 0
+    while index < processes.Len() {
+        const process = processes.At(index)
+        index += 1
+        if !sixDigits(process) continue
+        const owner = linux.Owner("/proc/" + process) else {
+            continue
+        }
+        if owner.User < 1000 || owner.User >= 60000 continue
+        const data = fs.ReadBytesSync("/proc/" + process + "/environ", 1048576) else {
+            continue
+        }
+        const entries = texts.Split(texts.Lossy(data), 0)
+        var wayland = false
+        var bus = false
+        var at i32 = 0
+        while at < entries.Len() {
+            const entry = entries.At(at)
+            at += 1
+            if text.StartsWith(entry, "WAYLAND_DISPLAY=") {
+                wayland = true
+            }
+            if text.StartsWith(entry, "DBUS_SESSION_BUS_ADDRESS=") {
+                bus = true
+            }
+        }
+        if wayland && bus {
+            return .Some(sixSession { user = owner.User entries = entries })
+        }
+    }
+    .None
+}
+
+fn sixDigits(value String) bool {
+    if value == "" return false
+    var index u64 = 0
+    while index < text.ByteLen(value) {
+        const code = text.ByteAt(value, index) else {
+            return false
+        }
+        if code < 48 || code > 57 return false
+        index += 1
+    }
+    true
+}
+
+fn sixHasEntry(entries texts.List, name String) bool {
+    var index i32 = 0
+    while index < entries.Len() {
+        if text.StartsWith(entries.At(index), name + "=") return true
+        index += 1
+    }
+    false
+}
+
+// Starts `/usr/libexec/six-audio-session` as the user of the first
+// graphical session found, in that session's environment, its home and a
+// session of its own, as that user's login would.
+fn sixStartAudioSession() void {
+    const found = sixFindSession()
+    const session = match found {
+        Some(value): value
+        None: {
+            say("no session\n")
+            return
+        }
+    }
+    const passwd = fs.ReadTextSync("/etc/passwd", 4194304) else {
+        say("cannot read /etc/passwd\n")
+        return
+    }
+    var name = ""
+    var group u32 = 0
+    var home = ""
+    const lines = texts.Lines(passwd)
+    var index i32 = 0
+    while index < lines.Len() {
+        const fields = texts.Split(lines.At(index), 58)
+        index += 1
+        if fields.Len() < 6 continue
+        if fields.At(2) != format.U64(u64.From(session.user)) continue
+        name = text.Copy(fields.At(0))
+        const parsed = texts.ParseUnsigned(fields.At(3), 10, 32) else {
+            continue
+        }
+        const narrow = u32.From(parsed) else {
+            continue
+        }
+        group = narrow
+        home = text.Copy(fields.At(5))
+        break
+    }
+    if name == "" {
+        say("no passwd entry for user " + format.U64(u64.From(session.user)) + "\n")
+        return
+    }
+    var environment = ""
+    var at i32 = 0
+    while at < session.entries.Len() {
+        const entry = session.entries.At(at)
+        at += 1
+        if entry == "" continue
+        environment += entry + "\0"
+    }
+    if !sixHasEntry(session.entries, "HOME") {
+        environment += "HOME=" + home + "\0"
+    }
+    if !sixHasEntry(session.entries, "USER") {
+        environment += "USER=" + name + "\0"
+    }
+    if !sixHasEntry(session.entries, "XDG_RUNTIME_DIR") {
+        environment += "XDG_RUNTIME_DIR=/run/user/" + format.U64(u64.From(session.user)) + "\0"
+    }
+    const bridge = "/usr/libexec/six-audio-session"
+    var program = linux.NewProgram(bridge, bridge + "\0")
+    program.Environment = environment
+    program.Directory = home
+    program.NewSession = true
+    program.HasIdentity = true
+    program.User = session.user
+    program.Group = group
+    program.Groups = sixGroupsOf(name, group)
+    var log = -1
+    const logs = sixLogs()
+    if logs != "" {
+        match linux.OpenToAppend(logs + "/audio-session.log") {
+            Ok(file): {
+                log = file
+            }
+            Err(error): {}
+        }
+    }
+    program.Output = log
+    program.Error = log
+    match linux.Start(program) {
+        Ok(process): say("pid " + format.I64(i64.From(process)) + " user " + name + "\n")
+        Err(error): say("cannot start " + bridge + ": " + linux.Describe(error) + "\n")
+    }
+    if log >= 0 {
+        linux.CloseDescriptor(log)
+    }
+}
+
+// Returns the groups of `name` as numbers between spaces, its own group
+// first, as `initgroups` sets them.
+fn sixGroupsOf(name String, primary u32) String {
+    var numbers = format.U64(u64.From(primary))
+    const groups = fs.ReadTextSync("/etc/group", 4194304) else {
+        return numbers
+    }
+    const lines = texts.Lines(groups)
+    var index i32 = 0
+    while index < lines.Len() {
+        const fields = texts.Split(lines.At(index), 58)
+        index += 1
+        if fields.Len() < 4 continue
+        const members = texts.Split(fields.At(3), 44)
+        if !members.Contains(name) continue
+        if fields.At(2) == format.U64(u64.From(primary)) continue
+        numbers += " " + fields.At(2)
+    }
+    numbers
+}

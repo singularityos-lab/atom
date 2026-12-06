@@ -5,8 +5,9 @@ package bootkit 0.1.0 sha256:d273db89b276dc528b8885758d320e04d98a2cc580f05e94ae3
 package dbus 0.1.5 sha256:4a293f8a0a83c1b7ca9c9552c761ed0262fdcc1f66b1312820505d4a04635fe2 registry foundation
 package ed25519 0.1.0 sha256:1f29c752e3a5fdadafdb484b31cf328d93cda8646c91ea13bdde047998cf1f73 registry foundation
 package gvariant 0.1.0 sha256:6de2c087fd8ac6aabe8d37d7dd351dd8505e810bab2d8396795822b7928d3902 registry foundation
-package linux 0.2.5 sha256:7e45faf2944572403cdc25b30d1cbe1652eb569790fe2898a12d2863f1a2205d registry foundation
+package linux 0.2.6 sha256:253d6d3333198647c05e1af95f9bfde3c21319e73bccc1b50ea095aaf7f58574 registry foundation
 package reals 0.1.4 sha256:ff4baa3e7e3e3c7e963f0d016fac9bfda77aea7fbc4105cd24ccb1773ed8786c registry foundation
+package six 0.1.0 sha256:6615c76ca7f3149868ec4f941b6cad3da466fde3467811fe2c46fad558ded0f7 registry foundation
 package texts 0.1.13 sha256:ab79182f14549ba1a68f6a2b6538d8a146d5d1ae2da0faaadceecc5fdee9231f registry foundation
 edge bootkit ed25519
 edge bootkit linux
@@ -18,4 +19,7 @@ edge linux texts
 edge sinty.atom bootkit
 edge sinty.atom dbus
 edge sinty.atom linux
+edge sinty.atom six
 edge sinty.atom texts
+edge six linux
+edge six texts
