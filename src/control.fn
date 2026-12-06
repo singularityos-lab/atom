@@ -210,25 +210,19 @@ fn takeField(&fields json.Object, &request controlRequest, name String, body Str
     const value = fields.Take(name)
     const known = lowerASCII(name)
     if known != "cmd" && known != "unit" return
-    var content = ""
     match value {
-        None: {
-            return
-        }
+        None: {}
         Some(found): match found {
-            Text(held): {
-                content = held
-            }
-            Null: {
-                return
-            }
+            Text(held): keepField(&request, known, $held, positionOf(body, name))
+            Null: {}
             _: {
                 request.valid = false
-                return
             }
         }
     }
-    const at = positionOf(body, name)
+}
+
+fn keepField(&request controlRequest, known String, $content String, at i64) void {
     if known == "cmd" {
         if at >= request.commandAt {
             request.command = content
