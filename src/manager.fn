@@ -337,6 +337,16 @@ methods Manager {
         "unknown"
     }
 
+    fn StartTimeout(self, name String) i64 {
+        const loaded = self.loader.Load(name) else {
+            return self.Engine.DefaultStartTimeout
+        }
+        const general = loaded.Duration("Service", "TimeoutSec", 0)
+        const chosen = loaded.Duration("Service", "TimeoutStartSec", general)
+        if chosen > 0 return chosen
+        self.Engine.DefaultStartTimeout
+    }
+
     // Reports whether a unit was loaded.
     fn Knows(self, name String) bool {
         self.kinds.has(name)

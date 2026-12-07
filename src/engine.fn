@@ -144,7 +144,7 @@ fn NewEngine(signals String) Result<Engine, String> {
         RunRoot = "/run"
         StateRoot = "/var/lib"
         SearchPath = search
-        BusSocket = "/run/dbus/system_bus_socket"
+        BusSocket = DefaultBusSocket()
     })
 }
 

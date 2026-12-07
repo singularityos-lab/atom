@@ -464,7 +464,24 @@ methods Control {
             self.answer(&manager, descriptor, reply)
             return
         }
+        if command == "start" || command == "restart" {
+            self.awaitStart(&manager, descriptor, command, unit)
+        }
         self.change(&manager, descriptor, command, unit)
+    }
+
+    fn awaitStart(&self, &manager Manager, descriptor i32, command String, unit String) void {
+        const key = format.I32(descriptor)
+        const limit = manager.StartTimeout(unit)
+        if limit <= 0 {
+            self.deadlines.forget(key)
+            return
+        }
+        var patience = limit + 10000000000
+        if command == "restart" {
+            patience += manager.Engine.StopTimeout
+        }
+        self.deadlines.set(key, format.I64(clock() + patience))
     }
 
     fn change(&self, &manager Manager, descriptor i32, command String, unit String) void {

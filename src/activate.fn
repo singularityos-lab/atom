@@ -1,0 +1,81 @@
+package sinty.atom
+
+import linux
+import std.text
+import texts
+
+fn DefaultBusSocket() String {
+    "/run/dbus/system_bus_socket"
+}
+
+fn activateUsage() String {
+    "usage: sinit activate [--socket PATH] [--bus PATH] <unit>\n"
+}
+
+fn activateLimit(unit UnitFile) i64 {
+    const general = unit.Duration("Service", "TimeoutSec", 0)
+    const chosen = unit.Duration("Service", "TimeoutStartSec", general)
+    if chosen > 0 return chosen + 15000000000
+    105000000000
+}
+
+fn ActivateMain(arguments texts.List) i32 {
+    const flags = readFlags(arguments, "socket bus", "", "")
+    if refused(flags, activateUsage()) return 2
+    if flags.Rest.Len() != 1 {
+        complain(activateUsage())
+        return 2
+    }
+    const socket = flags.Get("socket", DefaultControlSocket())
+    const bus = flags.Get("bus", DefaultBusSocket())
+    const unit = text.Copy(flags.Rest.At(0))
+    const loaded = NewLoader().Load(unit) else reason {
+        complain("sinit activate: " + reason + "\n")
+        return 1
+    }
+    if loaded.Path == "" {
+        complain("sinit activate: unknown unit " + quote(unit) + "\n")
+        return 1
+    }
+    const limit = activateLimit(loaded)
+    const waiting = u64.From(limit / 1000000) else {
+        return 1
+    }
+    const answer = askManagerWithin(socket, "start", unit, waiting)
+    if answer.transport != "" {
+        complain("sinit activate: cannot reach atom at " + socket + ": " + answer.transport + "\n")
+        return 1
+    }
+    if answer.failure != "" {
+        complain("sinit activate: " + answer.failure + "\n")
+        return 1
+    }
+    const name = loaded.GetDefault("Service", "BusName", "")
+    if name == "" {
+        if answer.state == "active" return 0
+        complain(
+            "sinit activate: " + unit + " is " + answer.state +
+            " after the start: a condition did not hold or it stopped\n"
+        )
+        return 1
+    }
+    awaitBusName(socket, bus, unit, name, clock() + limit)
+}
+
+fn awaitBusName(socket String, bus String, unit String, name String, deadline i64) i32 {
+    while clock() < deadline {
+        if busNameOwned(bus, name) return 0
+        const answer = askManager(socket, "status", unit)
+        const state = text.Copy(answer.state)
+        if state != "active" && state != "activating" {
+            complain(
+                "sinit activate: " + unit + " is " + state + " without owning " + name +
+                ": a condition did not hold or it stopped\n"
+            )
+            return 1
+        }
+        linux.Pause(100)
+    }
+    complain("sinit activate: " + name + " was not taken on " + bus + " in time\n")
+    1
+}

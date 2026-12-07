@@ -146,7 +146,11 @@ fn parseAnswer(body String) controlAnswer {
 // Sends one request to the manager and waits for its answer, at most ten
 // seconds.
 fn askManager(socket String, command String, unit String) controlAnswer {
-    const connection = linux.ConnectLocal(socket, 10000) else error {
+    askManagerWithin(socket, command, unit, 10000)
+}
+
+fn askManagerWithin(socket String, command String, unit String, milliseconds u64) controlAnswer {
+    const connection = linux.ConnectLocal(socket, milliseconds) else error {
         return noAnswer("dial unix " + socket + ": connect: " + errnoText(error))
     }
     var request = "{\"cmd\":" + jsonText(command)
