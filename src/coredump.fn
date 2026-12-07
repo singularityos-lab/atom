@@ -427,6 +427,10 @@ fn SaveCore(config CoreConfig, arguments texts.List, source i32) Result<void, St
         Truncated = false
         Skipped = ""
     }
+    const limited = arguments.Len() > 4 && arguments.At(4) == "0"
+    if limited {
+        record.Skipped = "core limit 0"
+    }
     describeCore(config.Proc, &record)
     const made = !bootkit.PathExists(config.Directory)
     if !makeDirectories(config.Directory) {
@@ -448,7 +452,7 @@ fn SaveCore(config CoreConfig, arguments texts.List, source i32) Result<void, St
         at += 1
     }
     const base = stamp + "-" + safeName(record.Comm) + "-" + format.I64(record.PID)
-    if repeatedCore(config.Directory, record) {
+    if record.Skipped == "" && repeatedCore(config.Directory, record) {
         record.Skipped = "crash loop"
     }
     if record.Skipped == "" && lowOnSpace(config.Directory, config.MinFree) {
@@ -467,7 +471,9 @@ fn SaveCore(config CoreConfig, arguments texts.List, source i32) Result<void, St
             }
         }
     }
-    gzipDrain(source)
+    if !limited {
+        gzipDrain(source)
+    }
     const path = config.Directory + "/" + base + ".json"
     const part = linux.OpenToReplace(path + ".part") else error {
         return .Err("open " + path + ".part: " + errnoText(error))

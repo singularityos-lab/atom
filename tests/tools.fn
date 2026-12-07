@@ -240,3 +240,40 @@ test "core dumps are kept, limited, skipped and recorded as the reference does" 
     kept("core", out)
     expect(out == wanted)
 }
+
+test "a process that asked for no core is let go without reading its dump" {
+    const scratch = fs.CreateTempDirectory(loaderScratch(), "atom-core-") else {
+        panic("no scratch directory")
+    }
+    const config = CoreConfig {
+        Directory = scratch + "/dumps"
+        Proc = scratch + "/proc"
+        Kmsg = scratch + "/kmsg"
+        MaxCore = 1073741824
+        MinFree = 0
+    }
+    const ends = linux.Pipe() else {
+        panic("no pipe")
+    }
+    discard linux.WriteSome(ends.Writer, bytes.FromText("core bytes"))
+    linux.CloseDescriptor(ends.Writer)
+    var words = texts.NewList()
+    appendFields(&words, "4500 6 1600000000 1000 0")
+    const saved = SaveCore(config, words, ends.Reader)
+    match saved {
+        Ok: {}
+        Err(reason): panic(reason)
+    }
+    const left = linux.ReadSome(ends.Reader, 64) else {
+        panic("cannot read the pipe")
+    }
+    linux.CloseDescriptor(ends.Reader)
+    expect(lossyText(left) == "core bytes")
+    const names = bootkit.ChildNames(config.Directory).Sorted()
+    expect(names.Len() == 1)
+    const record = fs.ReadTextSync(config.Directory + "/" + names.At(0), 65536) else {
+        panic("no record")
+    }
+    expect(text.Contains(record, "core limit 0"))
+    discard fs.RemoveTree(scratch, 64, 4)
+}
