@@ -471,6 +471,7 @@ methods Engine {
             program.Group = unsigned32(unit.group)
             program.Groups = text.Copy(unit.groups)
         }
+        program.FileMask = narrow32(unit.config.FileMask, -1)
         const sched = unit.config.Sched
         program.HasNice = sched.HasNice
         program.Nice = narrow32(sched.Nice, 0)

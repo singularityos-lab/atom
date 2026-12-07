@@ -94,6 +94,28 @@ struct ServiceConfig {
     Sched Sched
     Slice String
     Limits Limits
+    FileMask i64 = -1
+}
+
+fn fileMaskOf(unit UnitFile) Result<i64, String> {
+    const value = unit.GetDefault("Service", "UMask", "")
+    if value == "" return .Ok(-1)
+    var mask i64 = 0
+    var at u64 = 0
+    const size = text.ByteLen(value)
+    while at < size {
+        const code = text.ByteAt(value, at) else {
+            return .Err("UMask=" + value + ": not an octal mask")
+        }
+        if code < 48 || code > 55 return .Err("UMask=" + value + ": not an octal mask")
+        const digit = i64.From(code - 48) else {
+            return .Err("UMask=" + value + ": not an octal mask")
+        }
+        mask = mask * 8 + digit
+        at += 1
+    }
+    if mask > 511 return .Err("UMask=" + value + ": not an octal mask")
+    .Ok(mask)
 }
 
 fn noLimits() Limits {
@@ -376,6 +398,9 @@ fn ServiceConfigOf(unit UnitFile) Result<ServiceConfig, String> {
     const limits = ParseLimits(unit, "Service") else reason {
         return .Err(reason)
     }
+    const fileMask = fileMaskOf(unit) else reason {
+        return .Err(reason)
+    }
     const anyTimeout = unit.Duration("Service", "TimeoutSec", 0)
     .Ok(ServiceConfig {
         Name = text.Copy(unit.Name)
@@ -407,5 +432,6 @@ fn ServiceConfigOf(unit UnitFile) Result<ServiceConfig, String> {
         Sched = sched
         Slice = slice
         Limits = limits
+        FileMask = fileMask
     })
 }

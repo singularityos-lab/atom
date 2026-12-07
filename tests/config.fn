@@ -76,3 +76,21 @@ test "service configuration and its refusals match the reference" {
     const out = servicesOf("testdata/units/corpus") + servicesOf("testdata/units/services")
     expect(out == wanted)
 }
+
+test "a service takes its file mask in octal and refuses anything else" {
+    const masked = ServiceConfigOf(ParseUnit("m.service", "[Service]\nExecStart=/bin/true\nUMask=0007\n"))
+    match masked {
+        Ok(config): expect(config.FileMask == 7)
+        Err(reason): panic(reason)
+    }
+    const plain = ServiceConfigOf(ParseUnit("p.service", "[Service]\nExecStart=/bin/true\n"))
+    match plain {
+        Ok(config): expect(config.FileMask == -1)
+        Err(reason): panic(reason)
+    }
+    const wrong = ServiceConfigOf(ParseUnit("w.service", "[Service]\nExecStart=/bin/true\nUMask=0008\n"))
+    match wrong {
+        Ok(config): panic("an invalid mask was taken")
+        Err(reason): expect(reason == "UMask=0008: not an octal mask")
+    }
+}
