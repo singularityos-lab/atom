@@ -38,6 +38,7 @@ fn runTask(chosen String, rest texts.List) i32 {
     if chosen == "syslogd" return SyslogMain(rest)
     if chosen == "logkeep" return LogKeepMain()
     if chosen == "six" return SixMain(rest)
+    if chosen == "setup" return SetupMain(rest)
     if chosen == "coredump" return coreTask(rest)
     if chosen == "noop" {
         say("atom noop: " + bracketed(rest) + "\n")

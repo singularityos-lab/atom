@@ -1,0 +1,315 @@
+package sinty.atom
+
+import linux
+import texts
+import std.bytes
+import std.format
+import std.fs
+import std.parse
+import std.text
+import std.time
+
+// Runs one step of bringing the system up: `var-run` links /var/run to
+// /run, `hostname` and `vconsole` apply the name and the console keymap
+// chosen at install, `zram` adds compressed swap in memory and `pstore`
+// moves the crash records the kernel kept to /var/log/pstore.
+fn SetupMain(rest texts.List) i32 {
+    if rest.Len() != 1 {
+        complain("sinit setup: usage: sinit setup <var-run|hostname|vconsole|zram|pstore>\n")
+        return 2
+    }
+    const step = rest.At(0)
+    if step == "var-run" return setupVarRun()
+    if step == "hostname" return setupHostname()
+    if step == "vconsole" return setupVconsole()
+    if step == "zram" return setupZram()
+    if step == "pstore" return setupPstore()
+    complain("sinit setup: unknown step " + quote(step) + "\n")
+    2
+}
+
+fn setupIsLink(path String) bool {
+    const status = linux.LinkStatus(path) else {
+        return false
+    }
+    (status.Mode & 61440) == 40960
+}
+
+fn setupIsDirectory(path String) bool {
+    const status = linux.LinkStatus(path) else {
+        return false
+    }
+    (status.Mode & 61440) == 16384
+}
+
+fn setupMove(from String, to String) void {
+    const moved = match linux.Rename(from, to) {
+        Ok: true
+        Err(error): false
+    }
+    if moved return
+    if setupIsDirectory(from) {
+        discard linux.MakeDirectory(to, 493)
+        const names = sixNames(from)
+        var index = 0
+        while index < names.Len() {
+            const name = names.At(index)
+            index += 1
+            setupMove(from + "/" + name, to + "/" + name)
+        }
+        discard linux.RemoveEmptyDirectory(from)
+        return
+    }
+    if setupIsLink(from) {
+        const target = linux.ReadLink(from) else {
+            discard linux.RemovePath(from)
+            return
+        }
+        discard linux.SymbolicLink(target, to)
+        discard linux.RemovePath(from)
+        return
+    }
+    const status = linux.LinkStatus(from) else {
+        return
+    }
+    discard linux.CopyFile(from, to, status.Mode & 4095)
+    discard linux.RemovePath(from)
+}
+
+fn setupVarRun() i32 {
+    if setupIsLink("/var/run") return 0
+    if setupIsDirectory("/var/run") {
+        const names = sixNames("/var/run")
+        var index = 0
+        while index < names.Len() {
+            const name = names.At(index)
+            index += 1
+            setupMove("/var/run/" + name, "/run/" + name)
+        }
+        discard linux.RemoveEmptyDirectory("/var/run")
+    }
+    match linux.SymbolicLink("../run", "/var/run") {
+        Ok: 0
+        Err(error): {
+            complain("sinit setup var-run: " + linux.ErrorText(linux.ErrorNumber(error)) + "\n")
+            1
+        }
+    }
+}
+
+fn setupFirstLine(path String) String {
+    const content = fs.ReadTextSync(path, 65536) else {
+        return ""
+    }
+    const lines = texts.Lines(content)
+    if lines.Len() == 0 return ""
+    text.Copy(lines.At(0))
+}
+
+fn setupPlaces(chosen String) texts.List {
+    var places = texts.NewList()
+    places.Append($text.Copy("/var/lib/singularity/" + chosen))
+    places.Append($text.Copy("/etc/" + chosen))
+    places
+}
+
+fn setupHostname() i32 {
+    const places = setupPlaces("hostname")
+    var at = 0
+    while at < places.Len() {
+        const place = places.At(at)
+        at += 1
+        var name = ""
+        const parts = texts.Fields(setupFirstLine(place))
+        var index = 0
+        while index < parts.Len() {
+            name += parts.At(index)
+            index += 1
+        }
+        if name == "" continue
+        const named = match linux.SetHostName(name) {
+            Ok: true
+            Err(error): false
+        }
+        if named return 0
+    }
+    0
+}
+
+fn setupKeymap(path String) String {
+    const content = fs.ReadTextSync(path, 65536) else {
+        return ""
+    }
+    const lines = texts.Lines(content)
+    var index = 0
+    while index < lines.Len() {
+        const line = texts.Trim(lines.At(index))
+        index += 1
+        if !text.StartsWith(line, "KEYMAP=") continue
+        var value = texts.Slice(line, 7, text.ByteLen(line))
+        value = texts.Replace(value, "\"", "")
+        return texts.Trim(value)
+    }
+    ""
+}
+
+fn setupVconsole() i32 {
+    const places = setupPlaces("vconsole.conf")
+    var at = 0
+    while at < places.Len() {
+        const place = places.At(at)
+        at += 1
+        const keymap = setupKeymap(place)
+        if keymap == "" continue
+        const ran = linux.RunAttached("/usr/bin/loadkeys", "loadkeys\0" + keymap + "\0") else {
+            continue
+        }
+        if ran == 0 return 0
+    }
+    0
+}
+
+fn setupHasSwap(device String) bool {
+    const swaps = fs.ReadTextSync("/proc/swaps", 65536) else {
+        return false
+    }
+    const lines = texts.Lines(swaps)
+    var index = 0
+    while index < lines.Len() {
+        const line = lines.At(index)
+        index += 1
+        if text.StartsWith(line, device + " ") return true
+    }
+    false
+}
+
+fn setupMemoryKilobytes() u64 {
+    const meminfo = fs.ReadTextSync("/proc/meminfo", 65536) else {
+        return 0
+    }
+    const lines = texts.Lines(meminfo)
+    var index = 0
+    while index < lines.Len() {
+        const line = lines.At(index)
+        index += 1
+        if !text.StartsWith(line, "MemTotal:") continue
+        const words = texts.Fields(line)
+        if words.Len() < 2 return 0
+        const amount = parse.U64(words.At(1)) else {
+            return 0
+        }
+        return amount
+    }
+    0
+}
+
+fn setupWrite(path String, value String) bool {
+    match linux.WriteWhole(path, bytes.FromText(value)) {
+        Ok: true
+        Err(error): false
+    }
+}
+
+fn setupZram() i32 {
+    const device = "/sys/block/zram0"
+    if !sixExists(device) {
+        discard linux.RunAttached("/usr/sbin/modprobe", "modprobe\0zram\0num_devices=1\0")
+    }
+    if !sixExists(device) return 0
+    if setupHasSwap("/dev/zram0") return 0
+    const cap u64 = 8 * 1024 * 1024
+    var size = setupMemoryKilobytes()
+    if size > cap {
+        size = cap
+    }
+    if size == 0 return 0
+    const offered = fs.ReadTextSync(device + "/comp_algorithm", 4096) else {
+        return 1
+    }
+    const known = texts.Fields(texts.Replace(texts.Replace(offered, "[", ""), "]", ""))
+    const preferred = texts.Fields("zstd lz4 lzo-rle")
+    var at = 0
+    while at < preferred.Len() {
+        const algorithm = preferred.At(at)
+        at += 1
+        if !known.Contains(algorithm) continue
+        discard setupWrite(device + "/comp_algorithm", algorithm)
+        at = preferred.Len()
+    }
+    if !setupWrite(device + "/disksize", format.U64(size) + "K") return 1
+    const made = linux.RunAttached("/usr/sbin/mkswap", "mkswap\0/dev/zram0\0") else {
+        return 1
+    }
+    if made != 0 return 1
+    const priority = "swapon\0-p\0" + "100\0/dev/zram0\0"
+    const enabled = linux.RunAttached("/usr/sbin/swapon", priority) else {
+        return 1
+    }
+    if enabled != 0 return 1
+    0
+}
+
+fn setupTwo(value i64) String {
+    const digits = format.I64(value)
+    if value < 10 return "0" + digits
+    digits
+}
+
+fn setupStamp() String {
+    const seconds = i64.From(time.Now().Unix()) else {
+        return "unknown"
+    }
+    const moment = linux.LocalTimeOf(seconds) else {
+        return format.I64(seconds)
+    }
+    format.I64(moment.Year) + setupTwo(moment.Month) + setupTwo(moment.Day) + "-" +
+        setupTwo(moment.Hour) + setupTwo(moment.Minute) + setupTwo(moment.Second)
+}
+
+fn setupPstore() i32 {
+    const source = "/sys/fs/pstore"
+    const records = sixNames(source)
+    if records.Len() == 0 return 0
+    if sixExists("/usr/libexec/sealedlogd") {
+        var waited = 0
+        while waited < 100 && !sixIsSocket("/run/sealedlog/socket") {
+            linux.Pause(100)
+            waited += 1
+        }
+    }
+    var group i64 = 0
+    match SystemAccounts().GroupNamed("singularity-session") {
+        Some(found): {
+            group = found
+        }
+        None: {}
+    }
+    const folder = "/var/log/pstore"
+    const target = folder + "/" + setupStamp()
+    var folders = texts.NewList()
+    folders.Append($text.Copy(folder))
+    folders.Append($text.Copy(target))
+    var at = 0
+    while at < folders.Len() {
+        const directory = folders.At(at)
+        at += 1
+        discard linux.MakeDirectory(directory, 488)
+        discard linux.ChangeMode(directory, 488)
+        discard linux.ChangeOwner(directory, 0, group)
+    }
+    if !setupIsDirectory(target) return 1
+    var index = 0
+    while index < records.Len() {
+        const name = records.At(index)
+        index += 1
+        const saved = target + "/" + name
+        const copied = match linux.CopyFile(source + "/" + name, saved, 416) {
+            Ok: true
+            Err(error): false
+        }
+        if !copied continue
+        discard linux.ChangeOwner(saved, 0, group)
+        discard linux.RemovePath(source + "/" + name)
+    }
+    0
+}
