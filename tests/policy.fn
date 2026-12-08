@@ -247,3 +247,14 @@ test "control group files are written as the reference writes them" {
     expect(out == wanted)
     expect(NewCgroups().Root == "/sys/fs/cgroup")
 }
+
+test "an exit a unit lists in RestartPreventExitStatus keeps it down" {
+    const listed = texts.Fields("3 SIGPIPE TERM")
+    expect(RestartPrevented(listed, exitOf(3, 0, false)))
+    expect(!RestartPrevented(listed, exitOf(1, 0, false)))
+    expect(RestartPrevented(listed, exitOf(0, 13, false)))
+    expect(RestartPrevented(listed, exitOf(0, 15, false)))
+    expect(!RestartPrevented(listed, exitOf(0, 9, false)))
+    expect(!RestartPrevented(texts.NewList(), exitOf(3, 0, false)))
+}
+

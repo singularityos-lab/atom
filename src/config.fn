@@ -84,6 +84,7 @@ struct ServiceConfig {
     RuntimeDirectory texts.List
     StateDirectory texts.List
     Restart String
+    RestartPrevent texts.List
     // Hold time spans in nanoseconds.
     RestartSec i64
     StartLimitInterval i64
@@ -423,6 +424,7 @@ fn ServiceConfigOf(unit UnitFile) Result<ServiceConfig, String> {
         RuntimeDirectory = unit.Words("Service", "RuntimeDirectory")
         StateDirectory = unit.Words("Service", "StateDirectory")
         Restart = RestartMode(unit.GetDefault("Service", "Restart", "no"))
+        RestartPrevent = unit.Words("Service", "RestartPreventExitStatus")
         RestartSec = unit.Duration("Service", "RestartSec", 100000000)
         StartLimitInterval = unit.Duration("Unit", "StartLimitIntervalSec", 10000000000)
         StartLimitBurst = unit.Int("Unit", "StartLimitBurst", 5)

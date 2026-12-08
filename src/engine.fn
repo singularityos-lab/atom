@@ -794,7 +794,7 @@ methods Engine {
     fn supervise(&self, &unit run) void {
         if unit.stopping return
         const info = unit.lastExit
-        if !ShouldRestart(unit.config.Restart, info) {
+        if !RestartWanted(unit.config, info) {
             unit.cleanEnd = info.Clean()
             self.stopPost(&unit, "supervise-end")
             return
@@ -814,7 +814,7 @@ methods Engine {
 
     fn failBeforeReady(&self, &unit run, problem String) void {
         self.setState(&unit, "failed")
-        const again = !unit.stopping && ShouldRestart(unit.config.Restart, unit.lastExit)
+        const again = !unit.stopping && RestartWanted(unit.config, unit.lastExit)
         self.finishStart(&unit, problem)
         if !again {
             unit.phase = ""

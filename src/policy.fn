@@ -42,6 +42,45 @@ fn ShouldRestart(mode String, exit ExitInfo) bool {
     false
 }
 
+// Reports whether a service wants to start again after this exit: its
+// restart mode asks for it and the exit is not one it lists to stay down.
+fn RestartWanted(config ServiceConfig, exit ExitInfo) bool {
+    ShouldRestart(config.Restart, exit) && !RestartPrevented(config.RestartPrevent, exit)
+}
+
+// Reports whether `exit` is one of the exit codes or signal names a unit
+// lists in RestartPreventExitStatus.
+fn RestartPrevented(listed texts.List, exit ExitInfo) bool {
+    var index = 0
+    while index < listed.Len() {
+        if exitMatches(listed.At(index), exit) return true
+        index += 1
+    }
+    false
+}
+
+fn exitMatches(word String, exit ExitInfo) bool {
+    if exit.Signaled return signalNumber(word) == exit.Signal
+    match wholeNumber(word) {
+        Some(code): code == i64.From(exit.Code)
+        None: false
+    }
+}
+
+fn signalNumber(word String) i32 {
+    const names = texts.Fields(
+        "SIGHUP SIGINT SIGQUIT SIGILL SIGTRAP SIGABRT SIGBUS SIGFPE SIGKILL SIGUSR1 " +
+        "SIGSEGV SIGUSR2 SIGPIPE SIGALRM SIGTERM"
+    )
+    var index = 0
+    while index < names.Len() {
+        const name = names.At(index)
+        index += 1
+        if name == word || name == "SIG" + word return index
+    }
+    - 1
+}
+
 fn quotedValue(value String) bool {
     const size = text.ByteLen(value)
     if size < 2 return false

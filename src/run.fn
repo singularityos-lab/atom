@@ -96,6 +96,7 @@ fn emptyConfig() ServiceConfig {
         RuntimeDirectory = texts.NewList()
         StateDirectory = texts.NewList()
         Restart = "no"
+        RestartPrevent = texts.NewList()
         RestartSec = 100000000
         StartLimitInterval = 10000000000
         StartLimitBurst = 5
