@@ -445,7 +445,7 @@ methods Control {
         }
         const changing = oneOf(
             command,
-            "logs start stop restart daemon-reload boot-confirm reboot poweroff halt"
+            "logs start enqueue stop restart daemon-reload boot-confirm reboot poweroff halt"
         )
         if !changing {
             self.answer(&manager, descriptor, errorReply("unknown command: " + command))
@@ -486,6 +486,16 @@ methods Control {
 
     fn change(&self, &manager Manager, descriptor i32, command String, unit String) void {
         const key = format.I32(descriptor)
+        if command == "enqueue" {
+            manager.StartUnit("queued " + unit, unit)
+            const state = manager.State(unit)
+            if state == "not-found" {
+                self.answer(&manager, descriptor, errorReply("unknown unit " + unit))
+                return
+            }
+            self.answer(&manager, descriptor, stateReply(state))
+            return
+        }
         if command == "start" {
             self.asks.set("ctl " + key, unit)
             manager.StartUnit("ctl " + key, unit)

@@ -505,9 +505,12 @@ methods Engine {
                 program.Output = writer
             }
         }
+        const terminal = openServiceTerminal(unit.config)
+        attachTerminal(&program, unit.config, terminal)
         const group = self.enterCgroup(unit)
         program.Cgroup = group
         const started = linux.Start(program)
+        linux.CloseDescriptor(terminal)
         linux.CloseDescriptor(writer)
         linux.CloseDescriptor(group)
         match started {
@@ -1295,7 +1298,9 @@ methods Engine {
 
     fn begin(&self, &unit run) void {
         const name = text.Copy(unit.name)
-        const met = conditionsMet(unit.config.ConditionPathExists)
+        const line = commandLineFor(unit.config.ConditionKernelCommandLine)
+        const met = conditionsMet(unit.config.ConditionPathExists) &&
+            kernelLineMet(unit.config.ConditionKernelCommandLine, line)
         if unit.dryRun {
             unit.starting = true
             if met {

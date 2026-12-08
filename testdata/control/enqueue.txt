@@ -1,0 +1,4 @@
+{"cmd":"enqueue","unit":"d.service"}
+{"cmd":"status","unit":"d.service"}
+{"cmd":"enqueue","unit":"nope.service"}
+{"cmd":"enqueue"}

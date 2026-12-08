@@ -1,13 +1,13 @@
 package sinty.atom
 
 import linux
-import texts
 import std.bytes
 import std.format
 import std.fs
 import std.parse
 import std.text
 import std.time
+import texts
 
 // Runs one step of bringing the system up: `var-run` links /var/run to
 // /run, `hostname` and `vconsole` apply the name and the console keymap

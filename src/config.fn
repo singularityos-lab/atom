@@ -66,6 +66,7 @@ struct ServiceConfig {
     Name String
     Kind String
     ConditionPathExists texts.List
+    ConditionKernelCommandLine texts.List
     // Hold the command lines as written; `ParseExecCommand` reads one.
     ExecStartPre texts.List
     ExecStart texts.List
@@ -96,6 +97,12 @@ struct ServiceConfig {
     Slice String
     Limits Limits
     FileMask i64 = -1
+    // Name the terminal a service with `StandardInput=tty` runs on.
+    TTYPath String
+    StandardInput String
+    StandardOutput String
+    StandardError String
+    TTYReset bool
 }
 
 fn fileMaskOf(unit UnitFile) Result<i64, String> {
@@ -407,6 +414,7 @@ fn ServiceConfigOf(unit UnitFile) Result<ServiceConfig, String> {
         Name = text.Copy(unit.Name)
         Kind = ServiceKind(setValue(unit, "Service", "Type"))
         ConditionPathExists = unit.List("Unit", "ConditionPathExists")
+        ConditionKernelCommandLine = unit.List("Unit", "ConditionKernelCommandLine")
         ExecStartPre = startPre
         ExecStart = start
         ExecStartPost = startPost
@@ -435,5 +443,10 @@ fn ServiceConfigOf(unit UnitFile) Result<ServiceConfig, String> {
         Slice = slice
         Limits = limits
         FileMask = fileMask
+        TTYPath = unit.GetDefault("Service", "TTYPath", "/dev/console")
+        StandardInput = unit.GetDefault("Service", "StandardInput", "null")
+        StandardOutput = unit.GetDefault("Service", "StandardOutput", "inherit")
+        StandardError = unit.GetDefault("Service", "StandardError", "inherit")
+        TTYReset = unit.Bool("Service", "TTYReset", false)
     })
 }

@@ -1,0 +1,78 @@
+package sinty.atom
+
+import linux
+import texts
+
+fn consoleUnit(extra String) ServiceConfig {
+    const unit = ParseUnit("c.service", "[Service]\nExecStart=/bin/fnsh\n" + extra)
+    const config = ServiceConfigOf(unit) else reason {
+        panic(reason)
+    }
+    config
+}
+
+test "a service runs on its terminal only when it asks for one" {
+    const plain = consoleUnit("")
+    expect(plain.StandardInput == "null" && plain.TTYPath == "/dev/console" && !plain.TTYReset)
+    expect(openServiceTerminal(plain) == -1)
+    const console = consoleUnit("StandardInput=tty\nTTYPath=/dev/ptmx\nTTYReset=yes\n")
+    expect(console.TTYReset && console.TTYPath == "/dev/ptmx")
+    const opened = openServiceTerminal(console)
+    expect(opened >= 0)
+    linux.CloseDescriptor(opened)
+    const missing = consoleUnit("StandardInput=tty\nTTYPath=/nonexistent/tty9\n")
+    expect(openServiceTerminal(missing) == -1)
+}
+
+test "output follows the terminal unless sent elsewhere" {
+    const shell = consoleUnit("StandardInput=tty\n")
+    expect(inputOnTerminal(shell) && outputOnTerminal(shell) && errorOnTerminal(shell))
+    const quiet = consoleUnit("StandardInput=tty\nStandardOutput=null\n")
+    expect(!outputOnTerminal(quiet) && !errorOnTerminal(quiet))
+    const loud = consoleUnit("StandardInput=tty\nStandardOutput=null\nStandardError=tty\n")
+    expect(!outputOnTerminal(loud) && errorOnTerminal(loud))
+    const plain = consoleUnit("")
+    expect(!inputOnTerminal(plain) && !outputOnTerminal(plain) && !errorOnTerminal(plain))
+}
+
+test "a service writes to a terminal it does not read from" {
+    const serial = consoleUnit("StandardOutput=tty\nTTYPath=/dev/ptmx\n")
+    expect(!inputOnTerminal(serial) && outputOnTerminal(serial) && errorOnTerminal(serial))
+    const opened = openServiceTerminal(serial)
+    expect(opened >= 0)
+    linux.CloseDescriptor(opened)
+}
+
+test "kernel command line conditions follow systemd" {
+    var exact = texts.NewList()
+    exact.Append("atom.e2e=1")
+    expect(kernelLineMet(exact, "root=/dev/vda atom.e2e=1 quiet"))
+    expect(!kernelLineMet(exact, "root=/dev/vda atom.e2e=integ"))
+    var bare = texts.NewList()
+    bare.Append("atom.e2e")
+    expect(kernelLineMet(bare, "atom.e2e=integ"))
+    expect(kernelLineMet(bare, "quiet atom.e2e"))
+    expect(!kernelLineMet(bare, "atom.e2ex=1"))
+    var negated = texts.NewList()
+    negated.Append("!quiet")
+    expect(!kernelLineMet(negated, "quiet"))
+    expect(kernelLineMet(negated, "splash"))
+    var either = texts.NewList()
+    either.Append("|atom.e2e=1")
+    either.Append("|atom.e2e=integ")
+    expect(kernelLineMet(either, "atom.e2e=integ"))
+    expect(!kernelLineMet(either, "atom.e2e=2"))
+    expect(kernelLineMet(texts.NewList(), "anything"))
+}
+
+test "the command line is read only when a condition needs it" {
+    expect(commandLineFor(texts.NewList()) == "")
+    var one = texts.NewList()
+    one.Append("x")
+    expect(commandLineFor(one) != "")
+}
+
+test "conditions on the kernel command line are read from the unit" {
+    const config = consoleUnit("[Unit]\nConditionKernelCommandLine=atom.e2e=1\n")
+    expect(config.ConditionKernelCommandLine.Len() == 1)
+}

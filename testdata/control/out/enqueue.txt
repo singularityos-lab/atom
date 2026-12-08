@@ -1,0 +1,4 @@
+{"cmd":"enqueue","unit":"d.service"} -> {"ok":true,"state":"active"}
+{"cmd":"status","unit":"d.service"} -> {"ok":true,"state":"active"}
+{"cmd":"enqueue","unit":"nope.service"} -> {"ok":false,"error":"unknown unit nope.service"}
+{"cmd":"enqueue"} -> {"ok":true,"state":"active"}

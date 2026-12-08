@@ -198,7 +198,7 @@ fn paddedRight(value String, width u64) String {
 
 fn controlUsage() String {
     "usage: atomctl [--socket PATH] <command> [unit]\n" +
-        "commands: list-units, status <unit>, start <unit>, stop <unit>,\n" +
+        "commands: list-units, status <unit>, start <unit>, enqueue <unit>, stop <unit>,\n" +
         "          restart <unit>, daemon-reload, boot-confirm,\n" +
         "          reboot, poweroff, halt\n"
 }
@@ -294,6 +294,7 @@ fn ControlMain(arguments texts.List) i32 {
 // enabling units explain why they cannot work.
 fn SystemctlMain(arguments texts.List) i32 {
     var user = false
+    var queued = false
     var words = texts.NewList()
     var index = 0
     while index < arguments.Len() {
@@ -301,6 +302,10 @@ fn SystemctlMain(arguments texts.List) i32 {
         index += 1
         if argument == "--user" {
             user = true
+            continue
+        }
+        if argument == "--no-block" {
+            queued = true
             continue
         }
         if text.StartsWith(argument, "-") continue
@@ -340,7 +345,11 @@ fn SystemctlMain(arguments texts.List) i32 {
         )
         return 1
     }
-    passed.Append(text.Copy(verb))
+    if queued && verb == "start" {
+        passed.Append("enqueue")
+    } else {
+        passed.Append(text.Copy(verb))
+    }
     if unit != "" {
         passed.Append($unit)
     }

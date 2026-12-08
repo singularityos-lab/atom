@@ -385,13 +385,9 @@ fn DefaultCoreConfig() CoreConfig {
     }
 }
 
-// Keeps the memory of a program the kernel ended, read from a descriptor,
-// with a record of what it was. The arguments are what the kernel passes:
-// process id, signal, time and user id.
-fn SaveCore(config CoreConfig, arguments texts.List, source i32) Result<void, String> {
-    linux.IdlePriority()
-    if arguments.Len() < 4 return .Err("coredump: want pid, signal, time and uid")
-    var numbers = texts.NewList()
+// Reads the process id, signal, time and user id the kernel passes, as
+// numbers in text, and returns what could not be read.
+fn coreNumbers(arguments texts.List, &numbers texts.List) String {
     var problem = ""
     var index = 0
     while index < 4 {
@@ -413,6 +409,32 @@ fn SaveCore(config CoreConfig, arguments texts.List, source i32) Result<void, St
             }
         }
     }
+    problem
+}
+
+// Drops the dashes and colons of a time stamp, for a file name.
+fn compactStamp(written String) String {
+    var stamp = ""
+    const size = text.ByteLen(written)
+    var at u64 = 0
+    while at < size {
+        const code = bootkit.ByteAt(written, at)
+        if code != 45 && code != 58 {
+            stamp = stamp + bootkit.Slice(written, at, at + 1)
+        }
+        at += 1
+    }
+    stamp
+}
+
+// Keeps the memory of a program the kernel ended, read from a descriptor,
+// with a record of what it was. The arguments are what the kernel passes:
+// process id, signal, time and user id.
+fn SaveCore(config CoreConfig, arguments texts.List, source i32) Result<void, String> {
+    linux.IdlePriority()
+    if arguments.Len() < 4 return .Err("coredump: want pid, signal, time and uid")
+    var numbers = texts.NewList()
+    const problem = coreNumbers(arguments, &numbers)
     if problem != "" return .Err("coredump: bad arguments: " + problem)
     var record = CoreRecord {
         PID = numberOf(numbers.At(0))
@@ -440,17 +462,7 @@ fn SaveCore(config CoreConfig, arguments texts.List, source i32) Result<void, St
         // A directory open to more users than meant still keeps the dump.
         discard linux.ChangeMode(config.Directory, 448)
     }
-    var stamp = ""
-    const written = utcText(record.Time)
-    const size = text.ByteLen(written)
-    var at u64 = 0
-    while at < size {
-        const code = bootkit.ByteAt(written, at)
-        if code != 45 && code != 58 {
-            stamp = stamp + bootkit.Slice(written, at, at + 1)
-        }
-        at += 1
-    }
+    const stamp = compactStamp(utcText(record.Time))
     const base = stamp + "-" + safeName(record.Comm) + "-" + format.I64(record.PID)
     if record.Skipped == "" && repeatedCore(config.Directory, record) {
         record.Skipped = "crash loop"

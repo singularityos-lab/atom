@@ -1,5 +1,5 @@
 [Service]
 Type=notify
 WatchdogSec=400ms
-ExecStart=/bin/sh -c 'echo $WATCHDOG_USEC >> %t/%p.log; exec python3 -c "import os,socket,time;s=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM);s.sendto(b\"READY=1\",os.environ[\"NOTIFY_SOCKET\"]);time.sleep(3)"'
+ExecStart=/bin/sh -c 'echo $WATCHDOG_USEC >> %t/%p.log; exec python3 -c "import ctypes,os,socket,time;ctypes.CDLL(None).prctl(4,0,0,0,0);s=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM);s.sendto(b\"READY=1\",os.environ[\"NOTIFY_SOCKET\"]);time.sleep(3)"'
 X-Settle=1500

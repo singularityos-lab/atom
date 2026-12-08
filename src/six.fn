@@ -2,12 +2,12 @@ package sinty.atom
 
 import linux
 import six
-import texts
 import std.bytes
 import std.env
 import std.format
 import std.fs
 import std.text
+import texts
 
 fn sixDrm() String {
     "/compat/linux/usr/local/six-drm"
@@ -237,33 +237,38 @@ fn sixScanUsb(door six.Door, &state sixDevicesState) void {
         const identities = six.UnclaimedUSBIdentities(descriptor, configuration)
         var at i32 = 0
         while at < identities.Len() {
-            const identity = identities.At(at)
+            sixLoadUsbDrivers(door, &state, identities.At(at))
             at += 1
-            if sixExists(sixKmod() + "/linker.hints") {
-                const kernel = sixDevmatch(door, sixKmod() + "/linker.hints", identity)
-                var k i32 = 0
-                while k < kernel.Len() {
-                    sixLoadKernelModule(door, &state, kernel.At(k))
-                    k += 1
-                }
-            }
-            const shipped = sixDevmatch(door, sixWlan() + "/linker.hints", identity)
-            var m i32 = 0
-            while m < shipped.Len() {
-                const module = six.ModuleName(shipped.At(m))
-                m += 1
-                if !text.StartsWith(module, "if_") continue
-                if !state.first("k." + module) continue
-                for helper in ["miibus", "uether"] {
-                    var probe = sixPair("-q", "-n")
-                    probe.Append(helper + ".ko")
-                    if !sixRun(door, "kldstat", probe).Succeeded() {
-                        sixLoadDrmModule(door, helper + ".ko")
-                    }
-                }
-                sixLoadDrmModule(door, module + ".ko")
+        }
+    }
+}
+
+// Loads the kernel and shipped network drivers the device tables name for
+// one unclaimed USB identity.
+fn sixLoadUsbDrivers(door six.Door, &state sixDevicesState, identity String) void {
+    if sixExists(sixKmod() + "/linker.hints") {
+        const kernel = sixDevmatch(door, sixKmod() + "/linker.hints", identity)
+        var k i32 = 0
+        while k < kernel.Len() {
+            sixLoadKernelModule(door, &state, kernel.At(k))
+            k += 1
+        }
+    }
+    const shipped = sixDevmatch(door, sixWlan() + "/linker.hints", identity)
+    var m i32 = 0
+    while m < shipped.Len() {
+        const module = six.ModuleName(shipped.At(m))
+        m += 1
+        if !text.StartsWith(module, "if_") continue
+        if !state.first("k." + module) continue
+        for helper in ["miibus", "uether"] {
+            var probe = sixPair("-q", "-n")
+            probe.Append(helper + ".ko")
+            if !sixRun(door, "kldstat", probe).Succeeded() {
+                sixLoadDrmModule(door, helper + ".ko")
             }
         }
+        sixLoadDrmModule(door, module + ".ko")
     }
 }
 
@@ -316,7 +321,8 @@ fn sixBringUpWireless(door six.Door, &state sixDevicesState) void {
         create.Append($text.Copy(parent))
         const created = sixRun(door, "ifconfig", create)
         if !created.Succeeded() {
-            say("ifconfig " + name + " create wlandev " + parent + ": " + texts.TrimSpace(created.Output) + "\n")
+            const reason = texts.TrimSpace(created.Output)
+            say("ifconfig " + name + " create wlandev " + parent + ": " + reason + "\n")
             continue
         }
         discard state.first("w." + parent)
@@ -330,7 +336,8 @@ fn sixBringUpWireless(door six.Door, &state sixDevicesState) void {
         at += 1
         if sixIsSocket("/run/wpa_supplicant/" + name) continue
         var arguments = sixPair("-B", "-i")
-        for word in [text.Copy(name), "-D", "bsd", "-c", sixWlan() + "/wpa.conf", "-P", sixWlan() + "/" + name + ".pid"] {
+        const pidFile = sixWlan() + "/" + name + ".pid"
+        for word in [text.Copy(name), "-D", "bsd", "-c", sixWlan() + "/wpa.conf", "-P", pidFile] {
             arguments.Append(word + "")
         }
         const logs = sixLogs()
@@ -338,7 +345,8 @@ fn sixBringUpWireless(door six.Door, &state sixDevicesState) void {
             discard sixRun(door, "wpa_supplicant", arguments)
             continue
         }
-        const started = door.RunLogged(logs + "/wpa-" + name + ".log", "wpa_supplicant", arguments) else error {
+        const logFile = logs + "/wpa-" + name + ".log"
+        const started = door.RunLogged(logFile, "wpa_supplicant", arguments) else error {
             say("wpa_supplicant " + name + ": " + error + "\n")
             continue
         }
@@ -355,7 +363,8 @@ fn sixBringUpWireless(door six.Door, &state sixDevicesState) void {
 fn sixDevices(door six.Door) i32 {
     const prepared = sixRun(door, "prepare-wlan", texts.NewList())
     if !prepared.Succeeded() {
-        say("prepare-wlan status " + format.I64(prepared.Status) + ": " + texts.TrimSpace(prepared.Output) + "\n")
+        const reason = texts.TrimSpace(prepared.Output)
+        say("prepare-wlan status " + format.I64(prepared.Status) + ": " + reason + "\n")
     }
     const widened = sixRun(door, "sysctl", sixWords("kern.module_path=+drm"))
     say("module path: " + texts.TrimSpace(widened.Output) + "\n")

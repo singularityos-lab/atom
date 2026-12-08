@@ -79,6 +79,7 @@ fn emptyConfig() ServiceConfig {
         Name = ""
         Kind = "simple"
         ConditionPathExists = texts.NewList()
+        ConditionKernelCommandLine = texts.NewList()
         ExecStartPre = texts.NewList()
         ExecStart = texts.NewList()
         ExecStartPost = texts.NewList()
@@ -113,6 +114,11 @@ fn emptyConfig() ServiceConfig {
         }
         Slice = DefaultSlice()
         Limits = noLimits()
+        TTYPath = "/dev/console"
+        StandardInput = "null"
+        StandardOutput = "inherit"
+        StandardError = "inherit"
+        TTYReset = false
     }
 }
 
@@ -299,6 +305,97 @@ fn conditionsMet(conditions texts.List) bool {
         if !met return false
     }
     !triggerSeen || triggerMet
+}
+
+fn commandLineWanted(words texts.List, wanted String) bool {
+    const bare = !text.Contains(wanted, "=")
+    var index = 0
+    while index < words.Len() {
+        const word = words.At(index)
+        index += 1
+        if word == wanted return true
+        if bare && text.StartsWith(word, wanted + "=") return true
+    }
+    false
+}
+
+// Reports whether the kernel command line `line` meets every
+// `ConditionKernelCommandLine=` entry: `name=value` must appear as a word,
+// a bare `name` as a word or as `name=` with any value, `!` negates an entry
+// and entries starting with `|` need only one of them to hold.
+fn kernelLineMet(conditions texts.List, line String) bool {
+    if conditions.Len() == 0 return true
+    const words = texts.Fields(line)
+    var triggerSeen = false
+    var triggerMet = false
+    var index = 0
+    while index < conditions.Len() {
+        var wanted = bootkit.Trim(conditions.At(index))
+        index += 1
+        const trigger = text.StartsWith(wanted, "|")
+        if trigger {
+            triggerSeen = true
+            wanted = bootkit.Trim(bootkit.Slice(wanted, 1, text.ByteLen(wanted)))
+        }
+        const negated = text.StartsWith(wanted, "!")
+        if negated {
+            wanted = bootkit.Trim(bootkit.Slice(wanted, 1, text.ByteLen(wanted)))
+        }
+        const met = commandLineWanted(words, wanted) != negated
+        if trigger {
+            triggerMet = triggerMet || met
+            continue
+        }
+        if !met return false
+    }
+    !triggerSeen || triggerMet
+}
+
+fn commandLineFor(conditions texts.List) String {
+    if conditions.Len() == 0 return ""
+    kernelCommandLine()
+}
+
+fn inputOnTerminal(config ServiceConfig) bool {
+    text.StartsWith(config.StandardInput, "tty")
+}
+
+fn outputOnTerminal(config ServiceConfig) bool {
+    if config.StandardOutput == "tty" return true
+    config.StandardOutput == "inherit" && inputOnTerminal(config)
+}
+
+fn errorOnTerminal(config ServiceConfig) bool {
+    if config.StandardError == "tty" return true
+    config.StandardError == "inherit" && outputOnTerminal(config)
+}
+
+fn openServiceTerminal(config ServiceConfig) i32 {
+    const wanted = inputOnTerminal(config) || outputOnTerminal(config) || errorOnTerminal(config)
+    if !wanted return -1
+    const terminal = linux.OpenTerminalPath(config.TTYPath) else {
+        return -1
+    }
+    if config.TTYReset {
+        discard linux.ResetTerminal(terminal)
+    }
+    terminal
+}
+
+// Wires the streams a unit sends to its terminal; a negative descriptor
+// leaves the program as it was.
+fn attachTerminal(&program linux.Program, config ServiceConfig, terminal i32) void {
+    if terminal < 0 return
+    if inputOnTerminal(config) {
+        program.Input = terminal
+        program.ControllingTerminal = true
+    }
+    if outputOnTerminal(config) {
+        program.Output = terminal
+    }
+    if errorOnTerminal(config) {
+        program.Error = terminal
+    }
 }
 
 // Writes a group id as the kernel takes it; a negative one wraps around.

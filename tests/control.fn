@@ -28,10 +28,7 @@ fn serveControl(&manager Manager, &control Control, milliseconds i64) void {
     }
 }
 
-test "the control socket answers every request as the reference does" {
-    const wanted = fs.ReadTextSync("testdata/control/out/go.txt", 4194304) else {
-        panic("no reference")
-    }
+fn controlTranscript(requests String) String {
     const specification = fs.ReadTextSync("testdata/control/tree.txt", 65536) else {
         panic("no tree")
     }
@@ -67,7 +64,7 @@ test "the control socket answers every request as the reference does" {
     const python = lookPath("python3", manager.Engine.SearchPath)
     var program = linux.NewProgram(
         python,
-        "python3\0" + here + "/client.py\0" + socket + "\0" + here + "/requests.txt\0"
+        "python3\0" + here + "/client.py\0" + socket + "\0" + here + "/" + requests + "\0"
     )
     const ends = linux.Pipe() else {
         panic("no pipe")
@@ -114,5 +111,19 @@ test "the control socket answers every request as the reference does" {
         Err(error): {}
     }
     discard fs.RemoveTree(scratch, 4096, 16)
-    expect(out == wanted)
+    out
+}
+
+test "the control socket answers every request as the reference does" {
+    const wanted = fs.ReadTextSync("testdata/control/out/go.txt", 4194304) else {
+        panic("no reference")
+    }
+    expect(controlTranscript("requests.txt") == wanted)
+}
+
+test "a queued start answers before the unit is up" {
+    const wanted = fs.ReadTextSync("testdata/control/out/enqueue.txt", 65536) else {
+        panic("no reference")
+    }
+    expect(controlTranscript("enqueue.txt") == wanted)
 }
