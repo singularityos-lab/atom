@@ -281,6 +281,17 @@ fn readWatcher(watcher i32, &follower logFollower) watchNews {
     news
 }
 
+// Creates a follower of no file. It stands in for one that is in use.
+fn idleFollower() logFollower {
+    logFollower {
+        path = ""
+        directory = ""
+        file = -1
+        offset = 0
+        fromEnd = false
+    }
+}
+
 // What the log keeper holds while it runs.
 struct logKeeper {
     kernel logSink
@@ -291,6 +302,13 @@ struct logKeeper {
     // Holds when the next flush is due, on the clock that only moves
     // forward; zero when none is.
     due i64
+
+    // Copies what the compositor wrote since the last time.
+    fn follow(&self) void {
+        var follower = replace self.follower with idleFollower()
+        follower.drain(&self.compositor)
+        self.follower = follower
+    }
 
     fn sync(&self) void {
         self.kernel.sync()
@@ -314,7 +332,7 @@ struct logKeeper {
                 watchLogDirectory(self.watcher, self.follower.directory)
             }
             if news.touched || self.follower.file < 0 {
-                self.follower.drain(&self.compositor)
+                self.follow()
             }
         }
         urgent
@@ -476,7 +494,7 @@ fn LogKeepMain() i32 {
     }
     // Whether a first record is urgent does not matter: all is flushed.
     discard drainKernel(keeper.records, &keeper.kernel)
-    keeper.follower.drain(&keeper.compositor)
+    keeper.follow()
     keeper.sync()
     keeper.run(poller)
 }

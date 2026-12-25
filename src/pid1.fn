@@ -420,14 +420,16 @@ struct initState {
         } else {
             manager.Engine.SetAlarm("watchdog", clock())
         }
-        const records = self.kernel.Start(&self.log, manager.Engine.Accounts)
+        var log = replace self.log with silentBootLog()
+        const records = self.kernel.Start(&log, manager.Engine.Accounts)
+        self.log = log
         if records >= 0 {
             manager.Engine.Watch(records, "kmsg")
         }
         if commandLineValue(self.line, "sinit.memguard") == "0" {
             self.log.Line("memory guard disabled (sinit.memguard=0)")
         } else {
-            const pressure = self.guard.Start(&self.log)
+            const pressure = self.startGuard()
             if pressure >= 0 {
                 manager.Engine.WatchUrgent(pressure, "memguard")
             }
@@ -455,12 +457,35 @@ struct initState {
         manager.Engine.SetAlarm("sealed", clock() + 30000000000)
     }
 
+    fn startGuard(&self) i32 {
+        var log = replace self.log with silentBootLog()
+        const pressure = self.guard.Start(&log)
+        self.log = log
+        pressure
+    }
+
+    fn memoryTight(&self) bool {
+        var log = replace self.log with silentBootLog()
+        const tight = self.guard.Look(&log)
+        self.log = log
+        tight
+    }
+
+    fn kernelRecords(&self) bool {
+        var log = replace self.log with silentBootLog()
+        const more = self.kernel.Ready(&log)
+        self.log = log
+        more
+    }
+
     fn alarm(&self, &manager Manager, tag String) void {
         if tag == "watchdog" {
-            const wait = self.watchdog.Tick(&self.log)
+            var log = replace self.log with silentBootLog()
+            const wait = self.watchdog.Tick(&log)
+            self.log = log
             manager.Engine.SetAlarm("watchdog", clock() + wait)
         }
-        if tag == "memguard" && self.guard.Look(&self.log) {
+        if tag == "memguard" && self.memoryTight() {
             manager.Engine.SetAlarm("memguard", clock() + 100000000)
         }
         if tag == "sealed" {
@@ -481,7 +506,7 @@ struct initState {
 
     fn ready(&self, &manager Manager, tag String, descriptor i32) void {
         if self.control.Ready(&manager, tag, descriptor) return
-        if tag == "kmsg" && !self.kernel.Ready(&self.log) {
+        if tag == "kmsg" && !self.kernelRecords() {
             manager.Engine.Forget(descriptor)
             self.kernel.Stop()
         }

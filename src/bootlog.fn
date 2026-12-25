@@ -74,6 +74,18 @@ struct BootLog {
     }
 }
 
+// Creates a log that keeps nothing. It stands in for one that is lent.
+fn silentBootLog() BootLog {
+    BootLog {
+        Path = ""
+        KernelPath = ""
+        Quiet = true
+        file = -1
+        kernel = -1
+        early = texts.NewList()
+    }
+}
+
 // Creates a log that goes to the usual places.
 fn NewBootLog() BootLog {
     BootLog {
