@@ -11,12 +11,6 @@ The binary is `sinit`. Invoked as `atomctl` (a symlink to the same binary) it is
 - Linux
 - The [Foundation](https://lang.foundation) SDK 1.0.0 and Foundation Build
 
-The boot library comes as a submodule:
-
-```bash
-git submodule update --init
-```
-
 ## Build
 
 ```bash
