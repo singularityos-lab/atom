@@ -86,7 +86,7 @@ exhausted 16000000000 400000000 8000000000 4000000000 9 100: false percent=9
 exhausted 1000000000 200000000 100 100 33 1000: false percent=3
 exhausted 1000000000 300000000 100 100 999 1000: false percent=99
 victim runaway: session=4311 leader="bash" bytes=4100096000 cgroup="/user.slice/user-1001.slice/app-dev.sinty.leafs.scope/init" pids=4311 5000 5007 5014 5021 5028 5035 5042 5049 5056 5063 5070 5077 5084 5091 5098 5105 5112 5119 5126 5133 5140 5147 5154 5161 5168 5175 5182 5189 5196 5203 5210 5217 5224 5231 5238 5245 5252 5259 5266 5273
-victim guarded: session=2087 leader="singularity-desktop" bytes=1024102400 cgroup="/user.slice/user-1001.slice/session-2.scope" pids=2111 2112
+victim guarded: session=2087 leader="helper" bytes=307200000 cgroup="/user.slice/user-1001.slice/session-2.scope" pids=2112
 victim tie: session=200 leader="early" bytes=5120000 cgroup="/user.slice/b" pids=200
 victim empty: none
 sealed before-flush: end

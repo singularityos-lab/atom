@@ -234,6 +234,18 @@ fn protectedCgroup(cgroup String) bool {
     text.StartsWith(baseName(cgroup), "session-") && text.EndsWith(cgroup, ".scope")
 }
 
+// Reports whether a program is one the desktop cannot go on without. The
+// kernel keeps the first fifteen bytes of a name.
+fn desktopProgram(name String) bool {
+    const names = texts.Fields("singularity-des singularity-ses sinty-composito labwc")
+    var index = 0
+    while index < names.Len() {
+        if text.StartsWith(name, names.At(index)) return true
+        index += 1
+    }
+    false
+}
+
 // The processes of one session in one cgroup, which are stopped together.
 struct Victim {
     // Names the cgroup they run in.
@@ -360,7 +372,8 @@ fn insertedNumber(list String, value i64) String {
 
 // Picks what to stop among the processes under a `/proc` directory: the
 // group that holds the most outside the protected cgroups, or inside them
-// when nothing else is left. The init and the caller are never picked.
+// when nothing else is left. The init, the caller and the programs the
+// desktop needs are never picked.
 fn PickVictim(root String) Victim {
     var table = victimTable {
         keys = texts.NewList()
@@ -381,7 +394,11 @@ fn PickVictim(root String) Victim {
                 if pid != 1 && pid != caller {
                     const held = readHeldMemory(root, pid)
                     match held {
-                        Some(found): table.add(found)
+                        Some(found): {
+                            if !protectedCgroup(found.cgroup) || !desktopProgram(found.name) {
+                                table.add(found)
+                            }
+                        }
                         None: {}
                     }
                 }
@@ -394,7 +411,110 @@ fn PickVictim(root String) Victim {
     table.largest(true)
 }
 
-// Stops the largest holder of memory before the machine stops answering.
+// Returns the scope of the application a cgroup belongs to, or "" when it
+// belongs to none.
+fn appScope(cgroup String) String {
+    if !text.StartsWith(cgroup, "/user.slice/") return ""
+    const size = text.ByteLen(cgroup)
+    var start u64 = 1
+    var index u64 = 1
+    while index <= size {
+        if index == size || bootkit.ByteAt(cgroup, index) == 47 {
+            const name = bootkit.Slice(cgroup, start, index)
+            if text.StartsWith(name, "app-") && text.EndsWith(name, ".scope") return bootkit.Slice(cgroup, 0, index)
+            start = index + 1
+        }
+        index += 1
+    }
+    ""
+}
+
+// The scope of an application that can be frozen.
+struct Pausable {
+    // Names the cgroup.
+    Scope String
+    // Holds the bytes its processes hold.
+    Bytes u64
+    // Holds its share of the processor: the desktop gives 10 to an
+    // application that idles out of sight and 100 to one in view.
+    Weight u64
+    // Tells that there is one at all.
+    Found bool
+}
+
+fn groupSetting(path String, missing u64) u64 {
+    const content = procText(path, 64)
+    match content {
+        Some(found): {
+            const value = parse.U64(bootkit.Trim(found)) else {
+                return missing
+            }
+            value
+        }
+        None: missing
+    }
+}
+
+// Picks the application to freeze: the one least in use among those that
+// hold at least 256 MiB, and the largest among equals. The frozen ones are
+// left out. `groups` is the root of the control groups.
+fn PickPausable(root String, groups String) Pausable {
+    var scopes = texts.NewList()
+    var amounts = texts.NewList()
+    const entries = bootkit.ChildNames(root).Sorted()
+    var index = 0
+    while index < entries.Len() {
+        const parsed = parse.I64(entries.At(index))
+        index += 1
+        match parsed {
+            Ok(pid): {
+                const held = readHeldMemory(root, pid)
+                match held {
+                    Some(found): {
+                        const scope = appScope(found.cgroup)
+                        if scope != "" {
+                            const place = scopes.Find(scope)
+                            if place < 0 {
+                                scopes.Append(text.Copy(scope))
+                                amounts.Append(format.U64(found.bytes))
+                            } else {
+                                amounts = withEntry(amounts, place, format.U64(unsignedOf(amounts.At(place)) + found.bytes))
+                            }
+                        }
+                    }
+                    None: {}
+                }
+            }
+            Err(error): {}
+        }
+    }
+    var best = Pausable { Scope = "" Bytes = 0 Weight = 0 Found = false }
+    index = 0
+    while index < scopes.Len() {
+        const scope = scopes.At(index)
+        const amount = unsignedOf(amounts.At(index))
+        index += 1
+        if amount < 268435456 || groupSetting(groups + scope + "/cgroup.freeze", 1) != 0 continue
+        const weight = groupSetting(groups + scope + "/cpu.weight", 100)
+        if best.Found && (weight > best.Weight || (weight == best.Weight && amount <= best.Bytes)) continue
+        best = Pausable { Scope = text.Copy(scope) Bytes = amount Weight = weight Found = true }
+    }
+    best
+}
+
+// Asks the kernel to move the memory of a frozen application to swap. The
+// write waits for the kernel, so it is made by a process of its own.
+fn reclaimTask(arguments texts.List) i32 {
+    if arguments.Len() != 2 return 2
+    const written = linux.WriteWhole(arguments.At(0), bytes.FromText(arguments.At(1)))
+    match written {
+        Ok: 0
+        Err(error): 1
+    }
+}
+
+// Freezes applications, and stops the largest holder of memory when that is
+// not enough, before the machine stops answering.
 // The kernel wakes it when tasks begin to wait for memory; it then looks
 // ten times a second until memory has been plentiful for five seconds.
 struct MemoryGuard {
@@ -402,6 +522,13 @@ struct MemoryGuard {
     Pressure String
     // Names the `/proc` directory to look for processes in.
     Root String
+    // Names the root of the control groups.
+    Groups String
+    // Names the program that runs `reclaim`; empty to leave it out.
+    Helper String
+    // Lists the scopes it has frozen.
+    paused texts.List
+    pausedAt i64
     descriptor i32
     watching bool
     lastStall u64
@@ -447,6 +574,56 @@ struct MemoryGuard {
         self.calm = 0
         self.stuck = false
         true
+    }
+
+    fn freeze(self, scope String, value String) bool {
+        const written = linux.WriteWhole(self.Groups + scope + "/cgroup.freeze", bytes.FromText(value))
+        match written {
+            Ok: true
+            Err(error): false
+        }
+    }
+
+    // Freezes one application and has its memory moved to swap.
+    fn pause(&self, &log BootLog, state memoryState) bool {
+        const chosen = PickPausable(self.Root, self.Groups)
+        if !chosen.Found || !self.freeze(chosen.Scope, "1") return false
+        self.paused.Append(text.Copy(chosen.Scope))
+        self.pausedAt = clock()
+        if self.Helper != "" {
+            const program = linux.NewProgram(
+                self.Helper,
+                "sinit\0reclaim\0" + self.Groups + chosen.Scope + "/memory.reclaim\0" + format.U64(chosen.Bytes) + "\0"
+            )
+            // Without the helper the application is frozen all the same.
+            discard linux.Start(program)
+        }
+        log.Line(
+            "memory guard: froze " + chosen.Scope + " (" + format.U64(chosen.Bytes >> 20) + " MB, weight " +
+            format.U64(chosen.Weight) + "); available " + format.U64(state.available >> 20) + " MB, swap free " +
+            format.U64(state.swapFree >> 20) + " MB"
+        )
+        true
+    }
+
+    // Lets the applications it froze run again.
+    fn thaw(&self, &log BootLog) void {
+        var index = 0
+        while index < self.paused.Len() {
+            if self.freeze(self.paused.At(index), "0") {
+                log.Line("memory guard: thawed " + self.paused.At(index))
+            }
+            index += 1
+        }
+        self.paused = texts.NewList()
+    }
+
+    // Tells whether the last freeze still deserves time to give memory back:
+    // two seconds, or a fifth of one when there is almost none left.
+    fn settling(self, state memoryState, now i64) bool {
+        if self.paused.Len() == 0 return false
+        const wait i64 = if state.available < state.floor() / 2 { 200000000 } else { 2000000000 }
+        now - self.pausedAt < wait
     }
 
     fn relieve(&self, &log BootLog, state memoryState, percent u64) bool {
@@ -517,14 +694,17 @@ struct MemoryGuard {
         self.lastLook = now
         if state.available > 2 * state.floor() {
             self.calm += 1
-            if self.calm >= 50 {
+            const plenty = state.available > 4 * state.floor() || self.calm >= 300
+            if self.calm >= 50 && (plenty || self.paused.Len() == 0) {
+                self.thaw(&log)
                 self.watching = false
             }
             return self.watching
         }
         self.calm = 0
         const percent = stalled * 100 / elapsed
-        if state.exhausted(stalled, elapsed) && !self.relieve(&log, state, percent) {
+        if !state.exhausted(stalled, elapsed) || self.settling(state, now) || self.pause(&log, state) return true
+        if !self.relieve(&log, state, percent) {
             self.stuck = true
         }
         true
@@ -536,6 +716,10 @@ fn NewMemoryGuard() MemoryGuard {
     MemoryGuard {
         Pressure = "/proc/pressure/memory"
         Root = "/proc"
+        Groups = "/sys/fs/cgroup"
+        Helper = "/proc/self/exe"
+        paused = texts.NewList()
+        pausedAt = 0
         descriptor = -1
         watching = false
         lastStall = 0
