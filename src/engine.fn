@@ -42,6 +42,8 @@ struct Engine {
     DefaultStartTimeout i64
     StopTimeout i64
     WatchdogGrace i64
+    // Names the file of the kernel that tells how long tasks waited for memory.
+    Pressure String
     // Name the directories `RuntimeDirectory=` and `StateDirectory=` are
     // created in.
     RunRoot String
@@ -141,6 +143,7 @@ fn NewEngine(signals String) Result<Engine, String> {
         DefaultStartTimeout = 90000000000
         StopTimeout = 5000000000
         WatchdogGrace = 5000000000
+        Pressure = "/proc/pressure/memory"
         RunRoot = "/run"
         StateRoot = "/var/lib"
         SearchPath = search
@@ -1159,7 +1162,10 @@ methods Engine {
         if unit.stopping return
         const now = clock()
         const interval = unit.config.WatchdogSec
-        if now - unit.lastPing > interval {
+        const late = now - unit.lastPing
+        // A service that waits for memory with the rest of the machine is
+        // given ten times as long.
+        if late > interval && (late > 10 * interval || !MemoryStarved(self.Pressure)) {
             unit.watchdogPending = true
             unit.lastPing = now
             if unit.mainProcess > 0 {

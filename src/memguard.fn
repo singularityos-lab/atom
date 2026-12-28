@@ -23,6 +23,16 @@ struct memoryState {
         part
     }
 
+    // Returns how much of `held` bytes is worth moving to swap to have four
+    // times the floor available.
+    fn shortBy(self, held u64) u64 {
+        const wanted = self.floor() * 4
+        if self.available >= wanted return 0
+        const short = wanted - self.available
+        if held < short return held
+        short
+    }
+
     // Reports whether memory has run out. `stalled` and `elapsed` are the
     // microseconds every task waited for memory and the microseconds that
     // went by.
@@ -74,6 +84,86 @@ fn readMemoryState(path String) Option<memoryState> {
         }
     }
     .Some(state)
+}
+
+// Returns the bytes of file cache the kernel counts as available and will not
+// take, because they belong to a session it was asked to favour: of such a
+// group it only takes what is above its share. `groups` is the root of the
+// control groups.
+fn keptCache(groups String) u64 {
+    const users = groups + "/user.slice"
+    const slices = bootkit.ChildNames(users).Sorted()
+    var kept u64 = 0
+    var index = 0
+    while index < slices.Len() {
+        const slice = users + "/" + slices.At(index)
+        index += 1
+        if !text.EndsWith(slice, ".slice") continue
+        const scopes = bootkit.ChildNames(slice).Sorted()
+        var place = 0
+        while place < scopes.Len() {
+            const name = scopes.At(place)
+            place += 1
+            if !text.StartsWith(name, "session-") || !text.EndsWith(name, ".scope") continue
+            kept += keptOf(slice + "/" + name)
+        }
+    }
+    kept
+}
+
+fn keptOf(group String) u64 {
+    const share = groupSetting(group + "/memory.low", 0)
+    if share == 0 return 0
+    const held = groupSetting(group + "/memory.current", 0)
+    const cache = fileCache(group)
+    if held <= share return cache
+    const spare = held - share
+    if cache <= spare return 0
+    cache - spare
+}
+
+fn fileCache(group String) u64 {
+    const content = procText(group + "/memory.stat", 16384)
+    var total u64 = 0
+    match content {
+        Some(found): {
+            const lines = textLines(found)
+            var index = 0
+            while index < lines.Len() {
+                var fields = texts.NewList()
+                appendFields(&fields, lines.At(index))
+                index += 1
+                if fields.Len() < 2 continue
+                if fields.At(0) == "active_file" || fields.At(0) == "inactive_file" {
+                    total += unsignedOf(fields.At(1))
+                }
+            }
+        }
+        None: {}
+    }
+    total
+}
+
+// Reports whether tasks have lately waited for memory a tenth of the time or
+// more, so that a program that does not answer may just be waiting too.
+// `path` is the file of the kernel that tells it.
+fn MemoryStarved(path String) bool {
+    const content = procText(path, 4096)
+    match content {
+        Some(found): {
+            const lines = textLines(found)
+            var index = 0
+            while index < lines.Len() {
+                const line = lines.At(index)
+                index += 1
+                if !text.StartsWith(line, "full avg10=") continue
+                const rest = bootkit.Slice(line, 11, text.ByteLen(line))
+                return unsignedOf(texts.Cut(rest, ".").Before) >= 10
+            }
+        }
+        None: {}
+    }
+    false
 }
 
 // Returns the microseconds every task has waited for memory since boot.
@@ -534,6 +624,7 @@ struct MemoryGuard {
     lastStall u64
     lastLook i64
     calm i64
+    strained u64
     stuck bool
 
     // Asks the kernel to tell when tasks wait for memory, and returns the
@@ -572,6 +663,7 @@ struct MemoryGuard {
         self.lastStall = readFullStall(self.Pressure)
         self.lastLook = clock()
         self.calm = 0
+        self.strained = 0
         self.stuck = false
         true
     }
@@ -590,10 +682,11 @@ struct MemoryGuard {
         if !chosen.Found || !self.freeze(chosen.Scope, "1") return false
         self.paused.Append(text.Copy(chosen.Scope))
         self.pausedAt = clock()
+        self.strained = 0
         if self.Helper != "" {
             const program = linux.NewProgram(
                 self.Helper,
-                "sinit\0reclaim\0" + self.Groups + chosen.Scope + "/memory.reclaim\0" + format.U64(chosen.Bytes) + "\0"
+                "sinit\0reclaim\0" + self.Groups + chosen.Scope + "/memory.reclaim\0" + format.U64(state.shortBy(chosen.Bytes)) + "\0"
             )
             // Without the helper the application is frozen all the same.
             discard linux.Start(program)
@@ -674,6 +767,9 @@ struct MemoryGuard {
                 state = found
             }
         }
+        const counted = state.available
+        const kept = keptCache(self.Groups)
+        state.available = if kept < counted { counted - kept } else { 0 }
         const stall = readFullStall(self.Pressure)
         const now = clock()
         var stalled u64 = 0
@@ -692,7 +788,11 @@ struct MemoryGuard {
         }
         self.lastStall = stall
         self.lastLook = now
-        if state.available > 2 * state.floor() {
+        // A machine that waits for memory more than half of the time is in
+        // trouble even when the kernel believes that some is left.
+        self.strained = if stalled * 2 >= elapsed { self.strained + elapsed } else { 0 }
+        const thrashing = self.strained >= 2000000 && counted < state.total / 4
+        if state.available > 2 * state.floor() && !thrashing {
             self.calm += 1
             const plenty = state.available > 4 * state.floor() || self.calm >= 300
             if self.calm >= 50 && (plenty || self.paused.Len() == 0) {
@@ -703,7 +803,9 @@ struct MemoryGuard {
         }
         self.calm = 0
         const percent = stalled * 100 / elapsed
-        if !state.exhausted(stalled, elapsed) || self.settling(state, now) || self.pause(&log, state) return true
+        // With an application frozen, full memory alone harms nobody.
+        const harmless = self.paused.Len() > 0 && stalled * 10 < elapsed
+        if harmless || (!thrashing && !state.exhausted(stalled, elapsed)) || self.settling(state, now) || self.pause(&log, state) return true
         if !self.relieve(&log, state, percent) {
             self.stuck = true
         }
@@ -725,6 +827,7 @@ fn NewMemoryGuard() MemoryGuard {
         lastStall = 0
         lastLook = 0
         calm = 0
+        strained = 0
         stuck = false
     }
 }

@@ -268,3 +268,52 @@ test "an application is frozen before anything is stopped, and runs again after"
     // The scratch directory is only litter when it stays.
     discard fs.RemoveTree(groups, 16, 16)
 }
+
+test "the cache of a favoured session does not count as available" {
+    const groups = fs.CreateTempDirectory(loaderScratch(), "atom-groups-") else {
+        panic("no scratch directory")
+    }
+    const scope = groups + "/user.slice/user-1001.slice/session-2.scope"
+    expect(keptCache(groups) == 0)
+    expect(makeDirectories(scope))
+    expect(bootkit.WritesText(scope + "/memory.low", "1000"))
+    expect(bootkit.WritesText(scope + "/memory.current", "900"))
+    expect(bootkit.WritesText(scope + "/memory.stat", "anon 400\nactive_file 300\ninactive_file 200\n"))
+    expect(keptCache(groups) == 500)
+    expect(bootkit.WritesText(scope + "/memory.current", "1200"))
+    expect(keptCache(groups) == 300)
+    expect(bootkit.WritesText(scope + "/memory.current", "1600"))
+    expect(keptCache(groups) == 0)
+    expect(bootkit.WritesText(groups + "/pressure", "some avg10=80.00 avg60=1.00 total=9\nfull avg10=61.25 avg60=1.00 total=9\n"))
+    expect(MemoryStarved(groups + "/pressure"))
+    expect(!MemoryStarved("testdata/pid1/pressure"))
+    expect(!MemoryStarved(""))
+    const state = memoryState { total = 4000000000 available = 300000000 swapTotal = 0 swapFree = 0 }
+    expect(state.shortBy(100000000) == 100000000)
+    expect(state.shortBy(3000000000) == 773741824)
+    // The scratch directory is only litter when it stays.
+    discard fs.RemoveTree(groups, 16, 16)
+}
+
+test "a machine that only waits for memory loses its largest holder" {
+    const root = fs.CreateTempDirectory(loaderScratch(), "atom-look-") else {
+        panic("no scratch directory")
+    }
+    expect(bootkit.WritesText(root + "/meminfo", "MemTotal: 4000000 kB\nMemAvailable: 600000 kB\nSwapTotal: 4000000 kB\nSwapFree: 2000000 kB\n"))
+    expect(bootkit.WritesText(root + "/pressure", "full avg10=0.00 total=1000000\n"))
+    var log = silentBootLog()
+    var guard = NewMemoryGuard()
+    guard.Root = text.Copy(root)
+    guard.Pressure = root + "/pressure"
+    guard.Groups = text.Copy(root)
+    guard.Helper = ""
+    expect(guard.Woke())
+    expect(guard.Look(&log))
+    expect(!guard.stuck && guard.strained == 0)
+    guard.lastLook = clock() - 2500000000
+    expect(bootkit.WritesText(root + "/pressure", "full avg10=90.00 total=3400000\n"))
+    expect(guard.Look(&log))
+    // It looked for a holder, and there is none in this directory.
+    expect(guard.stuck)
+    discard fs.RemoveTree(root, 16, 16)
+}

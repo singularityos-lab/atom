@@ -171,6 +171,7 @@ test "services start, fail, restart and stop as the reference runs them" {
     engine.LogsOn = true
     engine.StopTimeout = 300000000
     engine.WatchdogGrace = 300000000
+    engine.Pressure = ""
     var names = bootkit.ChildNames(here).Sorted()
     const only = env.Get("ATOM_RUN_ONLY")
     match only {
